@@ -1,0 +1,212 @@
+name: Build macOS (Apple Silicon)
+
+on:
+  push:
+    branches: [ main, 'test-*' ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest   # Apple Silicon Runner
+    env:
+      # true, sobald die Developer-ID-Secrets im Repo hinterlegt sind
+      HAVE_CERT: ${{ secrets.MACOS_CERTS_P12_BASE64 != '' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache JUCE
+        uses: actions/cache@v4
+        with:
+          path: build/_deps/juce-src
+          key: juce-src-8.0.4-${{ github.event.repository.name }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Configure
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+
+      - name: Build
+        run: cmake --build build --config Release --target Chopper_VST3 Chopper_AU Chopper_CLAP Chopper_Standalone -j 4
+
+      - name: Validate AU (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "build/Chopper_artefacts/Release/AU/CHOPPER.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -a | grep -i "Dkng" || true
+          set -o pipefail
+          auval -strict -v aumu Chpr Dkng > auval.txt 2>&1 && R=0 || R=$?
+          grep -n -iE -B4 -A4 "error|warning|fail" auval.txt | grep -v 'Render should fail' | head -120 || true
+          tail -25 auval.txt
+          exit $R
+
+      - name: Import Developer ID certificates
+        if: env.HAVE_CERT == 'true'
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERTS_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERTS_P12_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS="$(uuidgen)"
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certs.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/certs.p12" -k "$KC" -P "$P12_PASSWORD" -A -t cert -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/certs.p12"
+          APP_ID=$(security find-identity "$KC" | grep "Developer ID Application" | head -1 | awk '{print $2}')
+          INST_ID=$(security find-identity "$KC" | grep "Developer ID Installer" | head -1 | awk '{print $2}')
+          test -n "$APP_ID" || { echo "Kein Developer ID Application Zertifikat gefunden"; exit 1; }
+          test -n "$INST_ID" || { echo "Kein Developer ID Installer Zertifikat gefunden"; exit 1; }
+          echo "APP_ID=$APP_ID" >> "$GITHUB_ENV"
+          echo "INST_ID=$INST_ID" >> "$GITHUB_ENV"
+
+      - name: Sign and package
+        run: |
+          ART=build/Chopper_artefacts/Release
+          if [ "$HAVE_CERT" = "true" ]; then
+            SIGN=(--force --deep --options runtime --timestamp --sign "$APP_ID")   # Developer ID
+          else
+            SIGN=(--force --deep --sign -)                                         # ad-hoc (ohne Secrets)
+          fi
+          codesign "${SIGN[@]}" "$ART/VST3/CHOPPER.vst3"
+          codesign "${SIGN[@]}" "$ART/AU/CHOPPER.component"
+          codesign "${SIGN[@]}" "$ART/CLAP/CHOPPER.clap"
+          codesign "${SIGN[@]}" "$ART/Standalone/CHOPPER.app"
+          mkdir -p dist "pkg/Chopper"
+          cp -R "$ART/VST3/CHOPPER.vst3" "pkg/Chopper/"
+          cp -R "$ART/AU/CHOPPER.component" "pkg/Chopper/"
+          cp -R "$ART/CLAP/CHOPPER.clap" "pkg/Chopper/"
+          cp INSTALL.txt "pkg/Chopper/INSTALL.txt"
+          cp docs/Chopper-Manual-EN.pdf docs/Chopper-Manual-DE.pdf "pkg/Chopper/"
+          cp docs/Chopper-Manual-EN.pdf docs/Chopper-Manual-DE.pdf dist/
+          ditto -c -k --keepParent "pkg/Chopper" "dist/Chopper-VST3-macOS-arm64.zip"
+          ditto -c -k --keepParent "$ART/Standalone/CHOPPER.app" "dist/Chopper-Standalone-macOS-arm64.zip"
+
+      - name: Build installer (.pkg)
+        run: |
+          ART=build/Chopper_artefacts/Release
+          VERSION=$(grep -m1 -oE 'project\(Chopper VERSION [0-9.]+' CMakeLists.txt | grep -oE '[0-9.]+$')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          PSIGN=()
+          if [ -n "$INST_ID" ]; then PSIGN=(--sign "$INST_ID"); fi
+          mkdir -p pkgroot build/pkg
+          cp -R "$ART/VST3/CHOPPER.vst3" pkgroot/
+          # Bundle nicht umleiten (sonst installiert macOS ggf. an einen alten Ort)
+          pkgbuild --analyze --root pkgroot build/pkg/component.plist
+          plutil -replace 0.BundleIsRelocatable -bool NO build/pkg/component.plist
+          pkgbuild --root pkgroot --component-plist build/pkg/component.plist \
+            --identifier ch.danikoenig.chopper.vst3 --version "$VERSION" \
+            --install-location "/Library/Audio/Plug-Ins/VST3" build/pkg/ChopperVST3.pkg
+          # AU-Paket
+          mkdir -p pkgroot-au
+          cp -R "$ART/AU/CHOPPER.component" pkgroot-au/
+          pkgbuild --analyze --root pkgroot-au build/pkg/component-au.plist
+          plutil -replace 0.BundleIsRelocatable -bool NO build/pkg/component-au.plist
+          pkgbuild --root pkgroot-au --component-plist build/pkg/component-au.plist \
+            --identifier ch.danikoenig.chopper.au --version "$VERSION" \
+            --install-location "/Library/Audio/Plug-Ins/Components" build/pkg/ChopperAU.pkg
+          # CLAP-Paket
+          mkdir -p pkgroot-clap
+          cp -R "$ART/CLAP/CHOPPER.clap" pkgroot-clap/
+          pkgbuild --analyze --root pkgroot-clap build/pkg/component-clap.plist
+          plutil -replace 0.BundleIsRelocatable -bool NO build/pkg/component-clap.plist
+          pkgbuild --root pkgroot-clap --component-plist build/pkg/component-clap.plist \
+            --identifier ch.danikoenig.chopper.clap --version "$VERSION" \
+            --install-location "/Library/Audio/Plug-Ins/CLAP" build/pkg/ChopperCLAP.pkg
+          sed "s/@VERSION@/$VERSION/g" installer/distribution.xml > build/pkg/distribution.xml
+          productbuild --distribution build/pkg/distribution.xml --resources installer/resources \
+            --package-path build/pkg "${PSIGN[@]}" "dist/Chopper-Installer.pkg"
+          pkgutil --payload-files "dist/Chopper-Installer.pkg" | head -5
+
+      - name: Build uninstaller (.pkg)
+        run: |
+          VERSION=$(grep -m1 -oE 'project\(Chopper VERSION [0-9.]+' CMakeLists.txt | grep -oE '[0-9.]+$')
+          PSIGN=()
+          if [ -n "$INST_ID" ]; then PSIGN=(--sign "$INST_ID"); fi
+          mkdir -p build/unpkg dist
+          chmod +x installer/uninstall/scripts/postinstall
+          pkgbuild --nopayload --scripts installer/uninstall/scripts \
+            --identifier ch.danikoenig.chopper.uninstall --version "$VERSION" build/unpkg/ChopperUninstall.pkg
+          sed "s/@VERSION@/$VERSION/g" installer/uninstall/distribution.xml > build/unpkg/distribution.xml
+          productbuild --distribution build/unpkg/distribution.xml --resources installer/uninstall/resources \
+            --package-path build/unpkg "${PSIGN[@]}" "dist/Chopper-Uninstaller.pkg"
+          ls -la dist
+
+      - name: Notarize and staple
+        if: env.HAVE_CERT == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          ART=build/Chopper_artefacts/Release
+          notarize() {
+            xcrun notarytool submit "$1" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" --wait --timeout 30m 2>&1 | tee notary.log
+            if ! grep -q "status: Accepted" notary.log; then
+              ID=$(awk '/^ *id:/{print $2; exit}' notary.log)
+              [ -n "$ID" ] && xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" || true
+              echo "Notarisierung fehlgeschlagen: $1"; exit 1
+            fi
+          }
+          # Installer und Uninstaller (die Plugin-Bundles im Installer sind damit ebenfalls notarisiert)
+          for pkg in dist/Chopper-Installer.pkg dist/Chopper-Uninstaller.pkg; do
+            notarize "$pkg"
+            xcrun stapler staple "$pkg"
+          done
+          # Standalone-App separat notarisieren, Ticket anheften, neu zippen
+          ditto -c -k --keepParent "$ART/Standalone/CHOPPER.app" "$RUNNER_TEMP/standalone.zip"
+          notarize "$RUNNER_TEMP/standalone.zip"
+          xcrun stapler staple "$ART/Standalone/CHOPPER.app"
+          rm -f "dist/Chopper-Standalone-macOS-arm64.zip"
+          ditto -c -k --keepParent "$ART/Standalone/CHOPPER.app" "dist/Chopper-Standalone-macOS-arm64.zip"
+          # Pruefen
+          spctl -a -vvv -t install dist/Chopper-Installer.pkg
+          spctl -a -vvv "$ART/Standalone/CHOPPER.app"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Chopper-macOS-arm64
+          path: |
+            dist/*.zip
+            dist/*.pkg
+            dist/*.pdf
+
+      - name: Release (bei Tag v* oder Commit mit [release])
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]'))
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', env.VERSION) }}
+          name: CHOPPER ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', env.VERSION) }}
+          target_commitish: ${{ github.sha }}
+          body_path: RELEASE_NOTES.md
+          make_latest: true
+          files: |
+            dist/*.zip
+            dist/*.pkg
+            dist/*.pdf
+
+      - name: Remove older releases (only the newest stays)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]'))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          KEEP=${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v{0}', env.VERSION) }}
+          for tag in $(gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName'); do
+            if [ "$tag" != "$KEEP" ]; then
+              echo "Deleting release $tag"
+              gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            fi
+          done
