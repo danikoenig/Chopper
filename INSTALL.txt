@@ -103,30 +103,14 @@ Components), otherwise the plugin may show up twice.
 
 
 HOW TO USE (SHORT)
-- Drop a loop (WAV, AIFF, FLAC) on the window or click the display to load it.
-  CHOPPER keeps a copy, so your project still works if the file moves.
-- Set BARS to the length of the loop (1, 2, 4 or 8). CHOPPER shows the loop tempo.
-  The slices play like REX files: no time-stretch, each slice at its own pace.
-- MODE TRANSIENT: cuts at the hits, SENSITIVITY sets how many (max. 16).
-  MODE GRID: 4, 8 or 16 equal slices, SNAP moves each cut to the nearest hit.
-  Every cut lands on a zero crossing with short fades, so nothing clicks.
-- Markers: drag to move, double-click to add or delete.
-  Drag a slice from the display onto a pad to put it there.
-- PADS: 16 pads from C1 (pad 1, bottom left) to D#2. Play them with MIDI or the mouse.
-- DRAG SLICE / DRAG MIDI: drag the selected slice as WAV, or a MIDI clip that
-  plays the loop with the pads, into your DAW.
-- DRAG AUDIO: the loop rendered through mixer and effects, as WAV.
-  DRAG TAKE: the last bars you played (fader moves and sends included), as WAV.
-- VEL: velocity sensitivity for all pads.
-- MIXER: 8 channels, A / B switches between pads 1-8 and 9-16. Per channel:
-  COLOR (DJ filter: left darker, right thinner, middle off), DELAY and ROOM
-  sends, GAIN, fader, GROUP (mute groups like on an MPC: pads in the same
-  group cut each other, e.g. open and closed hi-hat) and SEL.
-  RESET sets all 16 channels back, UNDO RESET brings them back.
-  Double-click any control to reset just that one.
-- TRANSIENT (ATTACK, SUSTAIN), DELAY and ROOM with presets in the pop-up,
-  CLIPPER (SOFT / HARD, MIX for parallel clipping) and OUTPUT. Everything can be automated in the DAW.
-- Themes: three-line button top right.
+- Drop a loop (WAV, AIFF, FLAC) on the window. Set BARS to its length.
+- Press PLAY, or start your DAW: the 16 steps play the slices of the loop.
+- Each step is a channel strip: slice, ON / MUTE, OCT, COLOR, DELAY, ROOM,
+  GAIN, PITCH and volume. Right-click: reverse and repeats.
+- ORIGINAL puts the loop on the steps, CHOP IT makes a new pattern.
+  AMOUNT: how far away, DENSITY: how many hits. UNDO goes back.
+- Patterns A to D. The KICK has its own patterns and sound.
+- DRAG LOOP, DRAG + KICK, DRAG MIDI: drag the result into your DAW.
 
 TROUBLESHOOTING
 - "No such file or directory" (Way B):
@@ -263,30 +247,14 @@ Plug-Ins/Components), sonst erscheint das Plugin eventuell doppelt.
 
 
 KURZ ZUR BEDIENUNG
-- Zieh einen Loop (WAV, AIFF, FLAC) ins Fenster oder klick ins Display zum Laden.
-  CHOPPER legt eine Kopie an, das Projekt funktioniert also auch, wenn die Datei verschoben wird.
-- BARS auf die Länge des Loops stellen (1, 2, 4 oder 8). CHOPPER zeigt das Loop-Tempo.
-  Die Slices spielen wie REX-Dateien: kein Time-Stretch, jede Slice in ihrem Tempo.
-- MODE TRANSIENT: schneidet an den Schlägen, SENSITIVITY bestimmt wie viele (max. 16).
-  MODE GRID: 4, 8 oder 16 gleiche Slices, SNAP schiebt jeden Schnitt auf den nächsten Schlag.
-  Jeder Schnitt liegt auf einem Nulldurchgang mit kurzen Fades, damit nichts knackt.
-- Marker: ziehen zum Verschieben, Doppelklick zum Setzen oder Löschen.
-  Eine Slice aus dem Display auf ein Pad ziehen, um sie dort hinzulegen.
-- PADS: 16 Pads von C1 (Pad 1, unten links) bis D#2. Spielen per MIDI oder Maus.
-- DRAG SLICE / DRAG MIDI: die gewählte Slice als WAV oder einen MIDI-Clip, der den
-  Loop mit den Pads spielt, in die DAW ziehen.
-- DRAG AUDIO: der Loop mit Mixer und Effekten gerechnet, als WAV.
-  DRAG TAKE: die zuletzt gespielten Takte (mit Fader-Fahrten und Sends), als WAV.
-- VEL: Velocity Sensitivity für alle Pads.
-- MIXER: 8 Kanäle, A / B schaltet zwischen Pad 1-8 und 9-16. Pro Kanal: COLOR
-  (DJ-Filter: links dumpfer, rechts dünner, Mitte aus), Sends für DELAY und ROOM,
-  GAIN, Fader, GROUP (Mute Groups wie bei der MPC: Pads derselben Gruppe schneiden
-  sich ab, z.B. offene und geschlossene Hi-Hat) und SEL.
-  RESET setzt alle 16 Kanäle zurück, UNDO RESET holt sie wieder.
-  Doppelklick auf einen Regler setzt nur diesen zurück.
-- TRANSIENT (ATTACK, SUSTAIN), DELAY und ROOM mit Presets im Pop-up,
-  CLIPPER (SOFT / HARD, MIX für Parallel-Clipping) und OUTPUT. Alles ist in der DAW automatisierbar.
-- Themes: Drei-Linien-Button oben rechts.
+- Zieh einen Loop (WAV, AIFF, FLAC) ins Fenster. BARS auf seine Länge stellen.
+- PLAY drücken oder die DAW starten: Die 16 Steps spielen die Slices des Loops.
+- Jeder Step ist ein Kanalzug: Slice, ON / MUTE, OCT, COLOR, DELAY, ROOM,
+  GAIN, PITCH und Lautstärke. Rechtsklick: Reverse und Wiederholungen.
+- ORIGINAL legt den Loop auf die Steps, CHOP IT macht ein neues Pattern.
+  AMOUNT: wie weit weg, DENSITY: wie viele Schläge. UNDO geht zurück.
+- Patterns A bis D. Die KICK hat eigene Muster und einen eigenen Klang.
+- DRAG LOOP, DRAG + KICK, DRAG MIDI: das Resultat in die DAW ziehen.
 
 PROBLEME
 - "No such file or directory" (Weg B):

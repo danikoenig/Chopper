@@ -88,8 +88,9 @@ jobs:
           cp -R "$ART/AU/CHOPPER.component" "pkg/Chopper/"
           cp -R "$ART/CLAP/CHOPPER.clap" "pkg/Chopper/"
           cp INSTALL.txt "pkg/Chopper/INSTALL.txt"
-          cp docs/Chopper-Manual-EN.pdf docs/Chopper-Manual-DE.pdf "pkg/Chopper/"
-          cp docs/Chopper-Manual-EN.pdf docs/Chopper-Manual-DE.pdf dist/
+          for m in docs/Chopper-Manual-EN.pdf docs/Chopper-Manual-DE.pdf; do   # Handbuch folgt mit 1.0
+            if [ -f "$m" ]; then cp "$m" "pkg/Chopper/"; cp "$m" dist/; fi
+          done
           ditto -c -k --keepParent "pkg/Chopper" "dist/Chopper-VST3-macOS-arm64.zip"
           ditto -c -k --keepParent "$ART/Standalone/CHOPPER.app" "dist/Chopper-Standalone-macOS-arm64.zip"
 

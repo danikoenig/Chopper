@@ -98,24 +98,6 @@ private:
     const void* audioId = nullptr;
 };
 
-class PadView : public juce::Component, public juce::DragAndDropTarget
-{
-public:
-    PadView (ChopperEditor& e, int index);
-    void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override;
-    bool isInterestedInDragSource (const SourceDetails&) override;
-    void itemDragEnter (const SourceDetails&) override { hover = true; repaint(); }
-    void itemDragExit (const SourceDetails&) override { hover = false; repaint(); }
-    void itemDropped (const SourceDetails&) override;
-    float glow = 0.0f;
-    int lastHits = 0;
-private:
-    ChopperEditor& ed;
-    int index;
-    bool hover = false;
-};
-
 // Zieht eine Datei (WAV oder MIDI) aus dem Plugin in die DAW
 class DragExportButton : public juce::TextButton
 {
@@ -136,24 +118,62 @@ public:
     void paintButton (juce::Graphics&, bool, bool) override;
 };
 
+// Auswahl-Parameter als Pop-up
+class ChoicePop : public PopButton
+{
+public:
+    ChoicePop() = default;
+    void bind (juce::RangedAudioParameter* p, juce::StringArray names, juce::LookAndFeel* lf);
+private:
+    juce::RangedAudioParameter* param = nullptr;
+    juce::StringArray names;
+    std::unique_ptr<juce::ParameterAttachment> att;
+};
+
+// Ein Kanalzug = ein Step: Slice, ON/MUTE, Oktave, Color, Delay, Room, Gain, Pitch, Fader
+class StepStrip : public juce::Component, public juce::DragAndDropTarget
+{
+public:
+    StepStrip (ChopperEditor& e, int index);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails&) override { hover = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { hover = false; repaint(); }
+    void itemDropped (const SourceDetails&) override;
+    void refresh();
+    float glow = 0.0f;
+    int lastHits = 0;
+    std::unique_ptr<ParamKnob> color, dly, rm, gain, pitch, vol;
+    static constexpr int sliceH = 44, onY = 50, octY = 74, knobY = 102, knobH = 46;
+private:
+    void showMenu();
+    juce::Rectangle<int> sliceR() const { return { 4, 4, getWidth() - 8, sliceH - 4 }; }
+    juce::Rectangle<int> onR() const    { return { 4, onY, getWidth() - 8, 20 }; }
+    juce::Rectangle<int> octR() const   { return { 4, octY, getWidth() - 8, 20 }; }
+    ChopperEditor& ed;
+    int index, startPad = 0;
+    bool hover = false, dragging = false, moved = false;
+};
+
+// Anzeige des Kick-Musters
+class KickView : public juce::Component
+{
+public:
+    explicit KickView (ChopperEditor& e) : ed (e) { setInterceptsMouseClicks (false, false); }
+    void paint (juce::Graphics&) override;
+private:
+    ChopperEditor& ed;
+};
+
 class MenuButton : public juce::Button
 {
 public:
     MenuButton() : juce::Button ("Settings") {}
     void paintButton (juce::Graphics&, bool, bool) override;
-};
-
-// Ein Kanalzug im Mixer
-struct ChannelStrip
-{
-    ChannelStrip (ChopperEditor& e);
-    void bind (int chan);
-    std::unique_ptr<ParamKnob> color, dly, rm, gain, pitch, vol;
-    juce::ComboBox grp;
-    juce::TextButton sel { "SEL" };
-    std::unique_ptr<juce::ComboBoxParameterAttachment> grpAtt;
-    int chan = 0;
-    ChopperEditor& ed;
 };
 
 class ChopperEditor : public juce::AudioProcessorEditor,
@@ -176,13 +196,13 @@ public:
     juce::RangedAudioParameter* P (const juce::String& id) { return proc.apvts.getParameter (id); }
 
     void readout (const juce::String& name, const juce::String& value);
-    void selectPad (int pad);
+    void selectStep (int step);
     void selectSlice (int slice);
     int selectedSlice() const;
     void openFileChooser();
     void refreshAll();
 
-    static constexpr int W = 1640, H = 820;
+    static constexpr int W = 1640, H = 900;
 
 private:
     struct Content : juce::Component
@@ -202,7 +222,6 @@ private:
     void applyDelayPreset (int i);
     void applyRoomPreset (int i);
     void setParam (const juce::String& id, float value);
-    void setBank (int b);
     void doReset();
     bool mixerAtDefaults();
     void showSnapMenu();
@@ -220,23 +239,42 @@ private:
     std::unique_ptr<Segmented> modeSeg, barsSeg, slicesSeg;
     std::unique_ptr<ParamKnob> sensKnob;
     std::unique_ptr<LedButton> snapLed, gateLed, bounceLed;
-    juce::OwnedArray<PadView> pads;
-    DragExportButton dragSlice, dragMidi, dragAudio, dragTake;
-    std::unique_ptr<ParamKnob> velKnob;
+    DragExportButton dragSlice, dragTake;
 
-    juce::TextButton resetBtn { "RESET" }, bankA { "A  1-8" }, bankB { "B  9-16" };
-    juce::OwnedArray<ChannelStrip> strips;
+    juce::TextButton resetBtn { "RESET MIXER" };
+    juce::OwnedArray<StepStrip> strips;
     std::vector<float> resetSnapshot;
     bool undoMode = false;
     PopButton snapBtn;
     std::unique_ptr<ParamKnob> depthKnob;
-    std::unique_ptr<LedButton> linkLed;
     juce::String snapText;
 
     std::unique_ptr<LedButton> trOn, clOn;
     std::unique_ptr<ParamKnob> trAtt, trSus, dlTime, dlFb, dlTone, dlRet, rmSize, rmDecay, rmTone, rmRet, clDrive, clMix, outGain;
     std::unique_ptr<Segmented> clMode;
     PopButton dlPreset, rmPreset;
+
+    // Sequencer und Kick
+    void setPattern (int p);
+    void updateSequencer();
+    void showPatternMenu (int p);
+    KickView kickView { *this };
+    juce::TextButton playBtn { "PLAY" }, origBtn { "ORIGINAL" }, chopBtn { "CHOP IT" }, patUndoBtn { "UNDO" };
+    struct PatButton : juce::TextButton
+    {
+        std::function<void()> onMenu;
+        void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) { if (onMenu) onMenu(); } else juce::TextButton::mouseDown (e); }
+    };
+    juce::OwnedArray<PatButton> patBtns;
+    std::unique_ptr<LedButton> kickLed;
+    std::unique_ptr<Segmented> trigSeg;
+    std::unique_ptr<ParamKnob> amtKnob, densKnob, swingKnob, tempoKnob, kTune, kDecay, kPunch, kClick, kGhost, kLevel;
+    ChoicePop ratePop, orderPop, xBarsPop, kickPop, fillPop;
+    juce::ComboBox lenBox;
+    std::unique_ptr<juce::ComboBoxParameterAttachment> lenAtt;
+    DragExportButton dragSeq, dragSeqKick, dragSeqMidi;
+    int shownPat = -1, shownPatVersion = -1, shownSeqStep = -2, shownKickStep = -2, shownKickHits = 0;
+    float kickGlow = 0.0f, shownSig = -1.0f;
 
     juce::String readName, readValue;
     int readTimer = 0;
@@ -246,6 +284,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 
     friend class WaveView;
-    friend class PadView;
+    friend class StepStrip;
+    friend class KickView;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChopperEditor)
 };

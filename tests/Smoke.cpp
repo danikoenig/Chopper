@@ -117,9 +117,6 @@ int main()
     // Export
     auto wavF = p.exportSlice (2);
     check (wavF.existsAsFile() && wavF.getSize() > 1000, "Slice als WAV");
-    auto midF = p.exportMidi();
-    check (midF.existsAsFile() && midF.getSize() > 30, "MIDI-Export");
-
     // Velocity: VEL 0 = alle gleich laut
     {
         auto peakFor = [&] (float velSens, uint8 v)
@@ -150,24 +147,8 @@ int main()
     for (int blk = 0; blk < 50; ++blk) { midi.clear(); p.processBlock (out, midi); }
     check (std::isfinite (out.getMagnitude (0, 512)), "Clipper MIX");
 
-    // DRAG AUDIO und DRAG TAKE
+    // DRAG TAKE
     {
-        auto f = p.exportRender();
-        std::unique_ptr<AudioFormatReader> r (WavAudioFormat().createReaderFor (f.createInputStream().release(), true));
-        const double expect = p.getData()->length() * 48000.0 / p.getData()->sampleRate;
-        check (r != nullptr && std::abs ((double) r->lengthInSamples - expect) < 2.0, "DRAG AUDIO: Loop-Laenge (gefaltet)");
-        if (r != nullptr)
-        {
-            AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
-            r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
-            check (b.getMagnitude (0, b.getNumSamples()) > 0.05f, "DRAG AUDIO: klingt");
-            std::printf ("      Render %.2f s, Spitze %.2f\n", r->lengthInSamples / 48000.0, b.getMagnitude (0, b.getNumSamples()));
-        }
-        p.uiFoldTail = false;
-        auto f2 = p.exportRender();
-        std::unique_ptr<AudioFormatReader> r2 (WavAudioFormat().createReaderFor (f2.createInputStream().release(), true));
-        check (r2 != nullptr && r2->lengthInSamples > (int64) expect, "DRAG AUDIO: mit Fahne laenger");
-        p.uiFoldTail = true;
         auto t = p.exportTake();
         std::unique_ptr<AudioFormatReader> r3 (WavAudioFormat().createReaderFor (t.createInputStream().release(), true));
         check (p.hasTake() && r3 != nullptr && r3->lengthInSamples > 48000, "DRAG TAKE");

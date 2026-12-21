@@ -98,6 +98,45 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "gate", 3 }, "Gate (Note Length)", true));
     // 1.4.0: BOUNCE - am Slice-Ende rueckwaerts weiterlaufen, solange die Note gehalten wird (wie der Alternating Loop des S950)
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "bounce", 4 }, "Bounce (Alternating Loop)", false));
+
+    // Sequencer
+    l.add (std::make_unique<AudioParameterBool> (pid ("seq_on"), "Sequencer On", true));
+    l.add (std::make_unique<AudioParameterChoice> (pid ("seq_trig"), "Sequencer Start", StringArray { "Transport", "Keys E2-G2" }, 0));
+    l.add (std::make_unique<AudioParameterChoice> (pid ("seq_pat"), "Pattern", StringArray { "A", "B", "C", "D" }, 0));
+    for (int i = 0; i < cq::kPatterns; ++i)
+    {
+        const String n = String ("Pattern ") + String::charToString ((juce_wchar) ('A' + i)) + " ";
+        l.add (std::make_unique<AudioParameterChoice> (pid (patId (i, "rate")), n + "Rate", rateNames(), 4));
+        l.add (std::make_unique<AudioParameterInt> (pid (patId (i, "len")), n + "Steps", 1, cq::kSteps, cq::kSteps));
+    }
+    l.add (std::make_unique<AudioParameterFloat> (pid ("swing"), "Swing", NormalisableRange<float> (0.5f, 0.75f), 0.5f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterChoice> (pid ("order"), "Order", orderNames(), 0));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("chop_amt"), "Chop Amount", NormalisableRange<float> (0.0f, 1.0f), 0.5f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("chop_dens"), "Chop Density", NormalisableRange<float> (0.0f, 1.0f), 0.5f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterChoice> (pid ("x_bars"), "Export Bars", StringArray { "1", "2", "4", "8" }, 2));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("bpm"), "Tempo (without DAW)", NormalisableRange<float> (60.0f, 200.0f, 0.1f), 120.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1); })));
+    // Kick
+    auto hz = [] (float v, int) { return String (v, 1) + " Hz"; };
+    auto ms = [] (float v, int) { return String (roundToInt (v * 1000.0f)) + " ms"; };
+    l.add (std::make_unique<AudioParameterBool> (pid ("k_on"), "Kick On", false));
+    l.add (std::make_unique<AudioParameterChoice> (pid ("k_pat"), "Kick Pattern", kickNames(), 0));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("k_tune"), "Kick Tune", NormalisableRange<float> (30.0f, 90.0f), 50.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (hz)));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("k_decay"), "Kick Decay", NormalisableRange<float> (0.06f, 1.2f, 0.0f, 0.5f), 0.35f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (ms)));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("k_punch"), "Kick Punch", NormalisableRange<float> (0.0f, 1.0f), 0.5f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("k_click"), "Kick Click", NormalisableRange<float> (0.0f, 1.0f), 0.3f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("k_ghost"), "Kick Ghosts", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterChoice> (pid ("k_fill"), "Kick Fill", StringArray { "NO FILL", "FILL / 4 BARS", "FILL / 8 BARS" }, 0));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("k_lvl"), "Kick Level", NormalisableRange<float> (-60.0f, 6.0f, 0.0f, 2.5f), -6.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (dbStr)));
     return l;
 }
 
@@ -119,6 +158,21 @@ ChopperProcessor::ChopperProcessor()
     pRmSize = P ("rm_size"); pRmDecay = P ("rm_decay"); pRmTone = P ("rm_tone"); pRmRet = P ("rm_ret");
     pClOn = P ("cl_on"); pClHard = P ("cl_hard"); pClDrive = P ("cl_drive"); pClMix = P ("cl_mix"); pVel = P ("vel"); pGate = P ("gate"); pBounce = P ("bounce"); pOut = P ("out");
     pMode = P ("mode"); pSens = P ("sens"); pBars = P ("bars"); pSlices = P ("slices"); pSnap = P ("snap");
+
+    pSeqOn = P ("seq_on"); pSeqTrig = P ("seq_trig"); pSeqPat = P ("seq_pat"); pSwing = P ("swing"); pOrder = P ("order");
+    pChopAmt = P ("chop_amt"); pChopDens = P ("chop_dens"); pXBars = P ("x_bars"); pBpm = P ("bpm");
+    pKickOn = P ("k_on"); pKickPat = P ("k_pat"); pKickTune = P ("k_tune"); pKickDecay = P ("k_decay"); pKickPunch = P ("k_punch");
+    pKickClick = P ("k_click"); pKickGhost = P ("k_ghost"); pKickFill = P ("k_fill"); pKickLvl = P ("k_lvl");
+    for (int i = 0; i < cq::kPatterns; ++i)
+    {
+        pPat[(size_t) i] = { apvts.getRawParameterValue (patId (i, "rate")), apvts.getRawParameterValue (patId (i, "len")) };
+        storePattern (i, {});
+    }
+    hits.reserve (512);
+    chopSeed = (std::uint32_t) Random::getSystemRandom().nextInt();
+    // Im Standalone gibt die Kick den Puls, in der DAW startet sie aus
+    if (wrapperType == wrapperType_Standalone)
+        if (auto* k = apvts.getParameter ("k_on")) k->setValueNotifyingHost (1.0f);
 
     static const char* const cw[7] = { "color", "dly", "rm", "gain", "vol", "grp", "pitch" };
     static const char* const fw[9] = { "dl_time", "dl_fb", "dl_tone", "dl_ret", "dl_pp", "rm_size", "rm_decay", "rm_tone", "rm_ret" };
@@ -213,22 +267,15 @@ void ChopperProcessor::applySnapshot (const ChopperSnapshot& s, int index, const
     haveUndo.store (true);
 
     const float depth = depthParam->convertFrom0to1 (depthParam->getValue());
-    const int bars = 1 << roundToInt (pBars->load());
+    ignoreUnused (d);
     for (int p = 0; p < numPads; ++p)
     {
         float target = 0.0f;
         if (s.groove)
         {
-            if (d != nullptr && d->length() > 0)
-            {
-                const int sl = d->padSlice[(size_t) p];
-                if (sl >= 0)
-                {
-                    const double t16 = (double) d->sliceStart (sl) / (double) d->length() * bars * 16.0;
-                    const int pos = ((int) std::lround (t16)) % 4;
-                    target = s.pattern[(size_t) pos];
-                }
-            }
+            // Lautstaerke nach Position des Steps im Schlag (abhaengig von RATE)
+            const double rb = cq::kRateBeats[jlimit (0, cq::kRates - 1, roundToInt (pPat[(size_t) currentPattern()][0]->load()))];
+            target = s.pattern[(size_t) (roundToInt (p * rb * 4.0) % 4)];
         }
         else
         {
@@ -393,6 +440,10 @@ void ChopperProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     dlyBus.setSize (2, samplesPerBlock);
     rmBus.setSize (2, samplesPerBlock);
     dryBuf.setSize (2, samplesPerBlock);
+    kickBuf.setSize (1, samplesPerBlock);
+    kick.prepare (sr);
+    lastKick = -1.0f;
+    wasRunning = wasHost = false; heldPat = -1; freeBeat = 0.0;
     take.setSize (2, (int) (sampleRate * 40.0));   // 40 s Mitschnitt
     take.clear();
     takeWritten.store (0);
@@ -460,6 +511,13 @@ bool ChopperProcessor::loadFile (const File& f, bool guessBars)
             if (auto* pb = apvts.getParameter ("bars")) pb->setValueNotifyingHost (pb->convertTo0to1 ((float) best));
     }
     rebuild (d, false);
+    // Ohne DAW-Tempo (Standalone): Tempo vom Loop uebernehmen
+    if (guessBars && ! hostTempo.load())
+    {
+        const double lb = getLoopBpm();
+        if (lb >= 60.0 && lb <= 200.0) { auto* pb = apvts.getParameter ("bpm"); pb->setValueNotifyingHost (pb->convertTo0to1 ((float) lb)); }
+    }
+    if (patFresh) seedPatterns();   // schon bearbeitete Patterns bleiben und spielen den neuen Loop
     return true;
 }
 
@@ -488,6 +546,133 @@ void ChopperProcessor::initAll()
     currentSnapName = {};
     snapEdited.store (false);
     haveUndo.store (false);
+    for (int i = 0; i < cq::kPatterns; ++i) storePattern (i, {});
+    patUndo.clear();
+    patFresh = true;
+    uiPlay.store (false);
+}
+
+//==============================================================================
+// Sequencer: Patterns
+void ChopperProcessor::storePattern (int pat, const cq::Pattern& p)
+{
+    for (int i = 0; i < cq::kSteps; ++i) seqSteps[(size_t) pat][(size_t) i].store (p[(size_t) i].pack());
+    ++patVersion;
+}
+
+cq::Pattern ChopperProcessor::getPattern (int pat) const
+{
+    cq::Pattern p;
+    for (int i = 0; i < cq::kSteps; ++i) p[(size_t) i] = getStep (pat, i);
+    return p;
+}
+
+void ChopperProcessor::setStep (int pat, int step, const cq::Step& s)
+{
+    patFresh = false;
+    seqSteps[(size_t) pat][(size_t) step].store (s.pack());
+    ++patVersion;
+}
+
+void ChopperProcessor::setStepOn (int pat, int step, bool on)
+{
+    patFresh = false;
+    auto p = getPattern (pat);
+    if (on) cq::switchOn (p, step); else p[(size_t) step].on = false;
+    storePattern (pat, p);
+}
+
+void ChopperProcessor::pushPatternUndo()
+{
+    std::array<cq::Pattern, cq::kPatterns> all;
+    for (int i = 0; i < cq::kPatterns; ++i) all[(size_t) i] = getPattern (i);
+    if (! patUndo.empty() && patUndo.back() == all) return;
+    patUndo.push_back (all);
+    if (patUndo.size() > 50) patUndo.erase (patUndo.begin());
+}
+
+void ChopperProcessor::undoPattern()
+{
+    if (patUndo.empty()) return;
+    patFresh = false;
+    for (int i = 0; i < cq::kPatterns; ++i) storePattern (i, patUndo.back()[(size_t) i]);
+    patUndo.pop_back();
+}
+
+cq::Pattern ChopperProcessor::loopAsPattern() const
+{
+    std::vector<cq::SliceHit> h;
+    if (auto d = getData())
+        if (d->length() > 0)
+            for (int s = 0; s < (int) d->slices.size(); ++s)
+                for (int i = 0; i < numPads; ++i)
+                    if (d->padSlice[(size_t) i] == s) { h.push_back ({ (double) d->sliceStart (s) / d->length(), i }); break; }
+    return cq::makeOriginal (h);
+}
+
+void ChopperProcessor::originalPattern (int pat)
+{
+    pushPatternUndo();
+    patFresh = false;
+    storePattern (pat, loopAsPattern());
+    // 16 Steps = ganzer Loop: 1 Takt 1/16, 2 Takte 1/8, 4 Takte 1/4, 8 Takte 1/2
+    static const int rateFor[4] = { 4, 2, 1, 0 };
+    auto* r = apvts.getParameter (patId (pat, "rate"));
+    r->setValueNotifyingHost (r->convertTo0to1 ((float) rateFor[jlimit (0, 3, roundToInt (pBars->load()))]));
+    auto* n = apvts.getParameter (patId (pat, "len"));
+    n->setValueNotifyingHost (n->getDefaultValue());
+}
+
+void ChopperProcessor::chopPattern (int pat)
+{
+    pushPatternUndo();
+    patFresh = false;
+    chopSeed = cq::hash32 ((int64) chopSeed, 5u) | 1u;
+    storePattern (pat, cq::makeChop (loopAsPattern(), pChopAmt->load(), pChopDens->load(), chopSeed));
+}
+
+void ChopperProcessor::clearPattern (int pat) { pushPatternUndo(); patFresh = false; storePattern (pat, {}); }
+
+void ChopperProcessor::copyPattern (int from, int to)
+{
+    if (from == to) return;
+    pushPatternUndo();
+    patFresh = false;
+    storePattern (to, getPattern (from));
+    for (auto* w : { "rate", "len" })
+        apvts.getParameter (patId (to, w))->setValueNotifyingHost (apvts.getParameter (patId (from, w))->getValue());
+}
+
+// Erster Loop: A = Original, B bis D = immer weiter weg vom Original
+void ChopperProcessor::seedPatterns()
+{
+    if (getData() == nullptr) return;
+    originalPattern (0);
+    const auto o = loopAsPattern();
+    storePattern (1, cq::makeChop (o, 0.35f, 0.5f, 0x51a7u));
+    storePattern (2, cq::makeChop (o, 0.65f, 0.6f, 0x77c3u));
+    storePattern (3, cq::makeChop (o, 1.0f, 0.75f, 0x1d0fu));
+    patUndo.clear();
+    patFresh = true;
+    patSeenVersion = dataVersion.load();
+    patSeenBars = roundToInt (pBars->load());
+}
+
+cq::Config ChopperProcessor::seqConfig (int pat, cq::Pattern& buffer) const
+{
+    buffer = getPattern (pat);
+    cq::Config c;
+    c.pattern = &buffer;
+    c.rate = roundToInt (pPat[(size_t) pat][0]->load());
+    c.len = roundToInt (pPat[(size_t) pat][1]->load());
+    c.order = roundToInt (pOrder->load());
+    c.swing = pSwing->load();
+    c.seq = pSeqOn->load() > 0.5f;
+    c.kick = pKickOn->load() > 0.5f;
+    c.kickPat = roundToInt (pKickPat->load());
+    c.ghost = pKickGhost->load();
+    c.fillBars = roundToInt (pKickFill->load()) * 4;
+    return c;
 }
 
 void ChopperProcessor::publish (std::shared_ptr<SampleData> d)
@@ -701,6 +886,8 @@ void ChopperProcessor::timerCallback()
             || (! s.transientMode && (s.gridSlices != lastSettings.gridSlices || s.snap != lastSettings.snap));
         if (changed) reslice();
     }
+    if (patFresh && getData() != nullptr && (patSeenVersion != dataVersion.load() || patSeenBars != roundToInt (pBars->load())))
+        seedPatterns();
     // alte Momentaufnahmen hier freigeben, nicht im Audio-Thread
     SpinLock::ScopedTryLockType gl (graveLock);
     if (gl.isLocked()) graveyard.clear();
@@ -752,6 +939,7 @@ ChopperProcessor::Voice* ChopperProcessor::startVoice (int chan, int slice, floa
     v.gain = velocity;
     v.fade = 1.0f; v.fadeStep = 0.0f;
     v.age = 0;
+    v.life = -1.0; v.pitch = 0.0f;
     padHits[(size_t) chan].fetch_add (1);
     return &v;
 }
@@ -775,11 +963,16 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
         float* L = chanBuf.getWritePointer (v.chan * 2) + offset;
         float* R = chanBuf.getWritePointer (v.chan * 2 + 1) + offset;
         // Pitch des Kanals (Varispeed, wie beim alten Hardware-Sampler): live aus dem Regler
-        v.step = d.sampleRate / sr * std::exp2 ((double) cp[(size_t) v.chan].pitch->load() / 12.0);
+        v.step = d.sampleRate / sr * std::exp2 ((double) (cp[(size_t) v.chan].pitch->load() + v.pitch) / 12.0);
         for (int i = 0; i < n; ++i)
         {
+            if (v.life >= 0.0 && ! v.stopping && (v.life -= 1.0) < 0.0)
+            {
+                v.stopping = true;   // Step zu Ende
+                v.fadeStep = 1.0f / (float) jmax (1.0, sr * 0.005);
+            }
             int ip = (int) v.pos;
-            if (bounceOn && v.note >= 0 && ! v.stopping && ! v.preview)
+            if (bounceOn && (v.note >= 0 || v.life >= 0.0) && ! v.stopping && ! v.preview)
             {
                 // Am Ende rueckwaerts, am Anfang wieder vorwaerts, solange die Note gehalten wird
                 const double hi = (double) jmin (v.end, a.getNumSamples()) - 2.0, lo = (double) v.start;
@@ -787,6 +980,7 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
                 else if (v.dir < 0 && v.pos <= lo) { v.pos = jmin (hi, 2.0 * lo - v.pos); v.dir = 1; }
                 ip = (int) v.pos;
             }
+            if (v.dir < 0 && ip < v.start) { v.active = false; break; }
             if (ip < 0 || ip + 1 >= v.end || ip + 1 >= a.getNumSamples()) { v.active = false; break; }
             const float fr = (float) (v.pos - ip);
             float l = srcL[ip] + fr * (srcL[ip + 1] - srcL[ip]);
@@ -794,7 +988,7 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
 
             // Fades an Anfang und Ende der Slice
             float g = v.gain * jmin (1.0f, (float) v.age / fadeInLen) * jmin (1.0f, (float) (v.end - v.pos) / fadeOutLen);
-            if (bounceOn) g *= jmin (1.0f, (float) (v.pos - v.start) / fadeOutLen);   // weicher Wendepunkt am Anfang
+            if (bounceOn || v.dir < 0) g *= jmin (1.0f, (float) (v.pos - v.start) / fadeOutLen);   // weicher Wendepunkt am Anfang
             // Transient Designer: Attack und Sustain als Huellkurve ab dem Anschlag
             const float t = (float) v.age * invSr;
             if (att > 0.0f) g *= 1.0f + att * std::exp (-t / 0.012f);
@@ -831,16 +1025,21 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         dlyBus.setSize (2, n, false, false, true);
         rmBus.setSize (2, n, false, false, true);
         dryBuf.setSize (2, n, false, false, true);
+        kickBuf.setSize (1, n, false, false, true);
     }
 
     bool playing = false;
     double ppqNow = 0.0, barQ = 4.0;
+    bool gotTempo = false;
     if (forcedBpm.load() > 0.0)
+    {
         hostBpm.store (forcedBpm.load());
+        gotTempo = true;
+    }
     else if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
         {
-            if (auto bpm = pos->getBpm()) hostBpm.store (*bpm);
+            if (auto bpm = pos->getBpm()) { hostBpm.store (*bpm); gotTempo = true; }
             if (auto ts = pos->getTimeSignature())
                 barQ = ts->numerator * 4.0 / jmax (1, ts->denominator);
             if (auto q = pos->getPpqPosition())
@@ -849,6 +1048,10 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
                 ppqNow = *q;
             }
         }
+
+    hostTempo.store (gotTempo);
+    if (! gotTempo) hostBpm.store (pBpm->load());   // Standalone: eigenes Tempo
+    hostPlaying.store (playing);
 
     // aktuelle Momentaufnahme holen
     {
@@ -882,18 +1085,111 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     }
 
     chanBuf.clear (0, n);
+    kickBuf.clear (0, n);
     const SampleData* d = audioData.get();
     const bool ready = d != nullptr && d->audio != nullptr && ! d->slices.empty();
 
-    // MIDI sampleweise genau: Block an den Noten aufteilen
+    // Sequencer: zuerst alle Anschlaege dieses Blocks sammeln
+    hits.clear();
+    {
+        const double spb = 60.0 / jlimit (20.0, 999.0, hostBpm.load()) * sr;
+        const bool keys = pSeqTrig->load() > 0.5f;
+        if (! keys) heldPat = -1;
+        const bool play = uiPlay.load();
+        cq::Pattern pbuf;
+        bool running = false;
+        int at = 0;
+        auto runTo = [&] (int upTo)
+        {
+            running = playing || play || heldPat >= 0;
+            if (upTo <= at) return;
+            const bool begin = running && ! wasRunning;
+            if (running)
+            {
+                double b0;
+                if (playing)
+                {
+                    b0 = ppqNow + at / spb;
+                    // lueckenlos an den letzten Block anschliessen, ausser bei Start oder Sprung
+                    if (wasHost && ! begin && std::abs (b0 - expectedBeat) < 2.0e-3) b0 = expectedBeat;
+                }
+                else
+                {
+                    if (begin || wasHost) freeBeat = 0.0;
+                    b0 = freeBeat;
+                }
+                const double b1 = playing ? ppqNow + upTo / spb : b0 + (upTo - at) / spb;
+                const int pat = keys && heldPat >= 0 ? heldPat : currentPattern();
+                auto cfg = seqConfig (pat, pbuf);
+                if (keys && heldPat < 0) cfg.seq = false;
+                cq::collect (cfg, b0, b1, spb, at, n, hits);
+                expectedBeat = b1;
+                freeBeat = b1;
+                const double rb = cq::kRateBeats[jlimit (0, cq::kRates - 1, cfg.rate)];
+                shownStep.store (cfg.seq ? cq::stepIndex ((int64) std::floor (b1 / rb), cfg.len, cfg.order) : -1);
+                shownKick.store ((int) cq::floorMod ((int64) std::floor (b1 * 4.0), 16));
+            }
+            else { shownStep.store (-1); shownKick.store (-1); }
+            wasRunning = running;
+            wasHost = running && playing;
+            at = upTo;
+        };
+        const bool ranBefore = wasRunning;
+        for (const auto meta : midi)
+        {
+            const auto m = meta.getMessage();
+            const int pn = m.getNoteNumber() - patFirstNote;
+            if (! m.isNoteOnOrOff() || ! isPositiveAndBelow (pn, cq::kPatterns)) continue;
+            runTo (jlimit (0, n, meta.samplePosition));
+            if (keys)
+            {
+                if (m.isNoteOn()) heldPat = pn;
+                else if (heldPat == pn) heldPat = -1;
+            }
+            else if (m.isNoteOn())
+            {
+                auto* sp = apvts.getParameter ("seq_pat");
+                sp->setValueNotifyingHost (sp->convertTo0to1 ((float) pn));
+            }
+        }
+        runTo (n);
+        // gestoppt: Sequencer-Stimmen ausblenden (beim Export klingen sie aus)
+        if (ranBefore && ! running && forcedBpm.load() <= 0.0)
+            for (auto& v : voices)
+                if (v.active && ! v.stopping && v.life >= 0.0) { v.stopping = true; v.fadeStep = 1.0f / (float) jmax (1.0, sr * 0.01); }
+    }
+
+    // MIDI und Sequencer sampleweise genau: Block an den Anschlaegen aufteilen
     int done = 0;
+    size_t nextHit = 0;
+    const cq::KickParams kp { pKickTune->load(), pKickDecay->load(), pKickPunch->load(), pKickClick->load() };
+    auto renderPart = [&] (int upTo)
+    {
+        if (upTo > done)
+        {
+            if (ready) renderVoices (*d, done, upTo - done);
+            if (kick.active()) kick.render (kickBuf.getWritePointer (0) + done, upTo - done, kp);
+        }
+        done = jmax (done, upTo);
+    };
     auto renderTo = [&] (int upTo)
     {
-        if (ready && upTo > done)
+        while (nextHit < hits.size() && hits[nextHit].offset <= upTo && hits[nextHit].offset < n)
         {
-            renderVoices (*d, done, upTo - done);
+            const auto& h = hits[nextHit++];
+            renderPart (h.offset);
+            if (h.kick) { kick.trigger (h.vel); kickHits.fetch_add (1); continue; }
+            const int slice = ready ? d->padSlice[(size_t) h.pad] : -1;
+            if (slice < 0) continue;
+            const float vel = 1.0f - pVel->load() * (1.0f - h.vel);
+            if (auto* v = startVoice (h.step, slice, vel, *d))
+            {
+                v->pitch = (float) h.pitch;
+                if (pGate->load() > 0.5f) v->life = h.life;   // GATE aus: Slice spielt ganz aus
+                if (h.rev) { v->dir = -1; v->pos = (double) jmax (v->start, jmin (v->end, d->length()) - 2); }
+            }
         }
-        done = upTo;
+        renderPart (upTo);
     };
     for (const auto meta : midi)
     {
@@ -914,6 +1210,13 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             continue;
         }
         if (! m.isNoteOn()) continue;
+        if (m.getNoteNumber() == kickNote)
+        {
+            renderTo (jlimit (0, n, meta.samplePosition));
+            kick.trigger (m.getFloatVelocity());
+            kickHits.fetch_add (1);
+            continue;
+        }
         if (m.getNoteNumber() >= snapFirstNote)   // Snapshot per MIDI-Note
         {
             const int si = m.getNoteNumber() - snapFirstNote;
@@ -929,10 +1232,20 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         renderTo (jlimit (0, n, meta.samplePosition));
         if (ready)
         {
-            const int slice = d->padSlice[(size_t) pad];
+            // C1 bis D#2 spielen die 16 Kanalzuege des aktuellen Patterns (Slice, Oktave, Reverse)
+            const auto st = getStep (currentPattern(), pad);
+            const int slice = d->padSlice[(size_t) st.pad];
             const float vs = pVel->load();
             const float vel = 1.0f - vs * (1.0f - m.getFloatVelocity());
-            if (slice >= 0) { if (auto* v = startVoice (pad, slice, vel, *d)) v->note = m.getNoteNumber(); }
+            if (slice >= 0)
+            {
+                if (auto* v = startVoice (pad, slice, vel, *d))
+                {
+                    v->note = m.getNoteNumber();
+                    v->pitch = (float) st.pitch;
+                    if (st.rev) { v->dir = -1; v->pos = (double) jmax (v->start, jmin (v->end, d->length()) - 2); }
+                }
+            }
             else padHits[(size_t) pad].fetch_add (1);
         }
     }
@@ -940,9 +1253,22 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     if (pv >= 0 && ready)
     {
         int chan = 0;
-        for (int i = 0; i < numPads; ++i) if (d->padSlice[(size_t) i] == pv) { chan = i; break; }
+        for (int i = numPads; --i >= 0;) if (const auto st = getStep (currentPattern(), i); st.on && st.pad == pv) chan = i;
         renderTo (0);
         if (auto* v = startVoice (chan, pv, 0.9f, *d)) v->preview = true;
+    }
+    const int ps = previewStepRequest.exchange (-1);
+    if (ps >= 0 && ready)   // Vorhoeren eines Kanalzugs
+    {
+        const auto st = getStep (currentPattern(), ps);
+        const int slice = d->padSlice[(size_t) st.pad];
+        if (slice >= 0)
+            if (auto* v = startVoice (ps, slice, 1.0f, *d))
+            {
+                v->preview = true;
+                v->pitch = (float) st.pitch;
+                if (st.rev) { v->dir = -1; v->pos = (double) jmax (v->start, jmin (v->end, d->length()) - 2); }
+            }
     }
     if (previewStopRequest.exchange (false))
     {
@@ -1019,6 +1345,16 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             outR[i] += dR[i] * a + rR[i] * b;
         }
         lastDlRet = dlRet; lastRmRet = rmRet;
+    }
+
+    // Kick: am Mixer und an den Effekten vorbei, aber vor dem Clipper
+    {
+        const float kv = pKickLvl->load(), kg = kv <= -59.9f ? 0.0f : Decibels::decibelsToGain (kv);
+        float g0 = lastKick < 0.0f ? kg : lastKick;
+        const float gi = (kg - g0) / (float) n;
+        const float* k = kickBuf.getReadPointer (0);
+        for (int i = 0; i < n; ++i) { g0 += gi; outL[i] += k[i] * g0; outR[i] += k[i] * g0; }
+        lastKick = kg;
     }
 
     // Clipper und Ausgang
@@ -1103,39 +1439,6 @@ File ChopperProcessor::exportSlice (int slice)
     return f;
 }
 
-File ChopperProcessor::exportMidi()
-{
-    auto d = getData();
-    if (d == nullptr || d->slices.empty()) return {};
-    const double loopBpm = jmax (1.0, getLoopBpm());
-    const int ppq = 960;
-    auto toTicks = [&] (int sample) { return (double) sample / d->sampleRate * loopBpm / 60.0 * ppq; };
-
-    MidiMessageSequence seq;
-    for (int s = 0; s < (int) d->slices.size(); ++s)
-    {
-        int pad = -1;
-        for (int i = 0; i < numPads; ++i) if (d->padSlice[(size_t) i] == s) { pad = i; break; }
-        if (pad < 0) continue;
-        const double t0 = toTicks (d->sliceStart (s)), t1 = toTicks (d->sliceEnd (s));
-        seq.addEvent (MidiMessage::noteOn (1, firstNote + pad, (uint8) 100), t0);
-        seq.addEvent (MidiMessage::noteOff (1, firstNote + pad), jmax (t0 + 1.0, t1 - 1.0));
-    }
-    seq.updateMatchedPairs();
-    MidiFile mf;
-    mf.setTicksPerQuarterNote (ppq);
-    mf.addTrack (seq);
-
-    auto dir = File::getSpecialLocation (File::tempDirectory).getChildFile ("CHOPPER");
-    dir.createDirectory();
-    auto f = dir.getChildFile (File::createLegalFileName (d->name) + " CHOPPER.mid");
-    f.deleteFile();
-    FileOutputStream os (f);
-    if (! os.openedOk()) return {};
-    mf.writeTo (os);
-    return f;
-}
-
 static File writeWav (const String& fileName, const AudioBuffer<float>& b, double rate)
 {
     auto dir = File::getSpecialLocation (File::tempDirectory).getChildFile ("CHOPPER");
@@ -1152,45 +1455,39 @@ static File writeWav (const String& fileName, const AudioBuffer<float>& b, doubl
     return f;
 }
 
-File ChopperProcessor::exportRender()
+// Sequenz offline rechnen: x_bars Takte ab Schlag 1, Fahnen an den Anfang gefaltet
+File ChopperProcessor::exportSequence (bool withKick)
 {
     auto d = getData();
     if (d == nullptr || d->slices.empty()) return {};
     const double rate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
-    const int block = 512;
+    const int block = 512, bars = 1 << roundToInt (pXBars->load());
+    const double bpm = jlimit (20.0, 999.0, getHostBpm());
 
-    // eigene Instanz mit demselben Zustand, damit das Spielen in der DAW nicht gestoert wird
     ChopperProcessor off;
     MemoryBlock st;
     getStateInformation (st);
     off.setStateInformation (st.getData(), (int) st.getSize());
-    off.setOfflineBpm (getHostBpm());
+    auto set = [&off] (const char* id, float v) { off.apvts.getParameter (id)->setValueNotifyingHost (v); };
+    set ("seq_on", 1.0f); set ("seq_trig", 0.0f); set ("k_on", withKick ? 1.0f : 0.0f);
+    off.setOfflineBpm (bpm);
     off.setPlayConfigDetails (0, 2, rate, block);
     off.prepareToPlay (rate, block);
-    off.take.setSize (2, 0);   // kein Mitschnitt noetig
-    auto od = off.getData();
-    if (od == nullptr) return {};
+    off.take.setSize (2, 0);
+    if (off.getData() == nullptr) return {};
 
-    const double ratio = rate / od->sampleRate;
-    const int loopLen = (int) std::round (od->length() * ratio);
-    std::vector<std::pair<int, int>> notes;   // Sample, Pad
-    for (int s = 0; s < (int) od->slices.size(); ++s)
-        for (int i = 0; i < numPads; ++i)
-            if (od->padSlice[(size_t) i] == s) { notes.push_back ({ (int) std::round (od->sliceStart (s) * ratio), i }); break; }
-
+    const int loopLen = (int) std::llround (bars * 4.0 * 60.0 / bpm * rate);
     const int maxLen = loopLen + (int) (rate * 12.0);
-    AudioBuffer<float> out (2, maxLen);
+    AudioBuffer<float> out (2, maxLen), buf (2, block);
     out.clear();
-    AudioBuffer<float> buf (2, block);
     MidiBuffer midi;
+    off.setPlay (true);
     int pos = 0, quiet = 0;
     while (pos < maxLen)
     {
-        const int n = jmin (block, maxLen - pos);
+        const int n = jmin (block, (pos < loopLen ? loopLen : maxLen) - pos);
+        if (pos >= loopLen) off.setPlay (false);
         midi.clear();
-        if (pos < loopLen)
-            for (auto& [t, pad] : notes)
-                if (t >= pos && t < pos + n) midi.addEvent (MidiMessage::noteOn (1, firstNote + pad, (uint8) 127), t - pos);
         AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, n);
         off.processBlock (view, midi);
         for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, view, c, 0, n);
@@ -1201,16 +1498,50 @@ File ChopperProcessor::exportRender()
             if (quiet > (int) (rate * 0.3)) break;
         }
     }
-    const int total = pos;
-    AudioBuffer<float> result (2, uiFoldTail ? loopLen : total);
-    for (int c = 0; c < 2; ++c) result.copyFrom (c, 0, out, c, 0, jmin (total, result.getNumSamples()));
+    AudioBuffer<float> result (2, uiFoldTail ? loopLen : pos);
+    for (int c = 0; c < 2; ++c) result.copyFrom (c, 0, out, c, 0, jmin (pos, result.getNumSamples()));
     if (uiFoldTail)
-        // Fahnen von Delay und Room an den Anfang falten: der Loop laeuft nahtlos weiter
-        for (int s = loopLen; s < total; ++s)
-            for (int c = 0; c < 2; ++c)
-                result.addSample (c, s % loopLen, out.getSample (c, s));
-    const int bars = 1 << roundToInt (pBars->load());
-    return writeWav (d->name + " CHOPPER " + String (bars) + (bars == 1 ? " bar" : " bars"), result, rate);
+        for (int s = loopLen; s < pos; ++s)
+            for (int c = 0; c < 2; ++c) result.addSample (c, s % loopLen, out.getSample (c, s));
+    const String pn = String::charToString ((juce_wchar) ('A' + currentPattern()));
+    return writeWav (d->name + " CHOPPER " + pn + (withKick ? " + kick " : " ") + String (bpm, 1) + " bpm", result, rate);
+}
+
+File ChopperProcessor::exportSequenceMidi()
+{
+    auto d = getData();
+    if (d == nullptr) return {};
+    const int ppq = 960, bars = 1 << roundToInt (pXBars->load());
+    const int total = bars * 4 * ppq;
+    cq::Pattern pb;
+    auto cfg = seqConfig (currentPattern(), pb);
+    cfg.seq = true;
+    std::vector<cq::Hit> h;
+    h.reserve (4096);
+    cq::collect (cfg, 0.0, bars * 4.0, ppq, 0, total, h);
+    MidiMessageSequence seq;
+    for (size_t i = 0; i < h.size(); ++i)
+    {
+        const int note = h[i].kick ? kickNote : firstNote + h[i].step;
+        double end = jmin ((double) total, h[i].offset + jmax (1.0, h[i].life));
+        for (size_t j = i + 1; j < h.size(); ++j)   // dieselbe Note nicht ueberlappen lassen
+            if (h[j].kick == h[i].kick && h[j].step == h[i].step && h[j].offset > h[i].offset) { end = jmin (end, (double) h[j].offset); break; }
+        seq.addEvent (MidiMessage::noteOn (1, note, (uint8) jlimit (1, 127, roundToInt (h[i].vel * 127.0f))), h[i].offset);
+        seq.addEvent (MidiMessage::noteOff (1, note), jmax (h[i].offset + 1.0, end - 1.0));
+    }
+    seq.addEvent (MidiMessage::endOfTrack(), total);
+    seq.updateMatchedPairs();
+    MidiFile mf;
+    mf.setTicksPerQuarterNote (ppq);
+    mf.addTrack (seq);
+    auto dir = File::getSpecialLocation (File::tempDirectory).getChildFile ("CHOPPER");
+    dir.createDirectory();
+    auto f = dir.getChildFile (File::createLegalFileName (d->name) + " CHOPPER " + String::charToString ((juce_wchar) ('A' + currentPattern())) + ".mid");
+    f.deleteFile();
+    FileOutputStream os (f);
+    if (! os.openedOk()) return {};
+    mf.writeTo (os);
+    return f;
 }
 
 File ChopperProcessor::exportTake()
@@ -1272,6 +1603,18 @@ void ChopperProcessor::getStateInformation (MemoryBlock& destData)
     auto state = apvts.copyState();
     state.removeChild (state.getChildWithName ("SAMPLE"), nullptr);
     state.removeChild (state.getChildWithName ("UI"), nullptr);
+    state.removeChild (state.getChildWithName ("SEQ"), nullptr);
+    {
+        ValueTree sq ("SEQ");
+        for (int p = 0; p < cq::kPatterns; ++p)
+        {
+            StringArray v;
+            for (int i = 0; i < cq::kSteps; ++i) v.add (String ((int64) seqSteps[(size_t) p][(size_t) i].load()));
+            sq.setProperty ("p" + String (p), v.joinIntoString (","), nullptr);
+        }
+        sq.setProperty ("fresh", patFresh, nullptr);
+        state.appendChild (sq, nullptr);
+    }
     if (auto d = getData())
     {
         ValueTree s ("SAMPLE");
@@ -1314,6 +1657,9 @@ void ChopperProcessor::setStateInformation (const void* bytes, int size)
     if (! state.hasType (apvts.state.getType())) return;
     auto s = state.getChildWithName ("SAMPLE");
     auto ui = state.getChildWithName ("UI");
+    auto sq = state.getChildWithName ("SEQ");
+    patFresh = false;   // beim Laden nichts erzeugen
+    patUndo.clear();
     {
         Guard g;   // beim Laden nichts koppeln
         apvts.replaceState (state);
@@ -1373,6 +1719,20 @@ void ChopperProcessor::setStateInformation (const void* bytes, int size)
                 d->padSlice[(size_t) i] = jlimit (-1, (int) d->slices.size() - 1, pads[i].getIntValue());
             publish (d);
         }
+    }
+    else unloadSample();
+    if (sq.isValid())
+    {
+        for (int p = 0; p < cq::kPatterns; ++p)
+        {
+            auto v = StringArray::fromTokens (sq.getProperty ("p" + String (p)).toString(), ",", "");
+            cq::Pattern pt;
+            for (int i = 0; i < cq::kSteps && i < v.size(); ++i) pt[(size_t) i] = cq::Step::unpack ((std::uint64_t) v[i].getLargeIntValue());
+            storePattern (p, pt);
+        }
+        patFresh = sq.getProperty ("fresh", false);
+        patSeenVersion = dataVersion.load();
+        patSeenBars = roundToInt (pBars->load());
     }
 }
 

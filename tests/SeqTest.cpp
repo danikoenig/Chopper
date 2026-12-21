@@ -1,0 +1,239 @@
+// Test des Sequencers: Engine, Zeitgenauigkeit, Export, Zustand
+#include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
+#include <cstdio>
+#include <set>
+using namespace juce;
+
+static File makeLoop (double sr, double bpm)   // 1 Takt, 16 klar unterscheidbare Toene
+{
+    const int len = (int) (sr * 60.0 / bpm * 4);
+    AudioBuffer<float> b (2, len); b.clear();
+    for (int s = 0; s < 16; ++s)
+        for (int i = 0; i < len / 16; ++i)
+        {
+            const float t = (float) i / (float) sr;
+            const float v = std::sin (6.2831853f * (300.0f + 100.0f * (float) s) * t) * std::exp (-t * 25.0f) * 0.7f;
+            b.addSample (0, s * (len / 16) + i, v); b.addSample (1, s * (len / 16) + i, v);
+        }
+    auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("chopper_seq_loop.wav");
+    f.deleteFile();
+    std::unique_ptr<AudioFormatWriter> w (WavAudioFormat().createWriterFor (new FileOutputStream (f), sr, 2, 24, {}, 0));
+    w->writeFromAudioSampleBuffer (b, 0, len);
+    return f;
+}
+static AudioBuffer<float> readWav (const File& f)
+{
+    std::unique_ptr<AudioFormatReader> r (WavAudioFormat().createReaderFor (f.createInputStream().release(), true));
+    if (r == nullptr) return {};
+    AudioBuffer<float> b (2, (int) r->lengthInSamples);
+    r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+    return b;
+}
+struct Head : AudioPlayHead
+{
+    double ppq = 0.0, bpm = 123.0; bool play = true;
+    Optional<PositionInfo> getPosition() const override
+    { PositionInfo i; i.setBpm (bpm); i.setPpqPosition (ppq); i.setIsPlaying (play); i.setTimeSignature (TimeSignature { 4, 4 }); return i; }
+};
+
+int main (int argc, char** argv)
+{
+    ScopedJuceInitialiser_GUI gui;
+    int fails = 0;
+    auto check = [&] (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "ok  " : "FAIL", what); if (! ok) ++fails; };
+    auto loop = makeLoop (48000.0, 120.0);
+
+    // --- Engine -------------------------------------------------------------
+    {
+        cq::Step s; s.on = true; s.rev = true; s.pad = 13; s.pitch = -12; s.vel = 127; s.chance = 55; s.ratchet = 4; s.lenQ = 64;
+        check (cq::Step::unpack (s.pack()) == s, "Step packen/auspacken");
+        std::vector<cq::SliceHit> h; for (int i = 0; i < 16; ++i) h.push_back ({ i / 16.0, i });
+        auto o = cq::makeOriginal (h);
+        bool id = true; for (int i = 0; i < 16; ++i) id &= o[(size_t) i].on && o[(size_t) i].pad == i && o[(size_t) i].lenQ == 4;
+        check (id, "ORIGINAL: Slice i auf Step i");
+        check (cq::makeChop (o, 0.0f, 0.5f, 99u) == o, "CHOP mit AMOUNT 0 = Original");
+        int diffLo = 0, diffHi = 0, onLo = 0, onHi = 0;
+        for (std::uint32_t sd = 1; sd <= 200; ++sd)
+        {
+            auto a = cq::makeChop (o, 0.2f, 0.5f, sd * 7919u), b = cq::makeChop (o, 1.0f, 0.5f, sd * 7919u), c = cq::makeChop (o, 0.5f, 0.1f, sd * 7919u);
+            for (size_t i = 0; i < 16; ++i) { diffLo += a[i].pad != o[i].pad; diffHi += b[i].pad != o[i].pad; onLo += c[i].on; onHi += b[i].on; }
+        }
+        std::printf ("      andere Slices bei 20 / 100 %%: %.1f / %.1f von 16, Hits bei DENSITY 10 %%: %.1f\n", diffLo / 200.0, diffHi / 200.0, onLo / 200.0);
+        check (diffLo < diffHi / 2 && onLo < onHi * 0.7, "AMOUNT und DENSITY wirken");
+
+        // jede Blockgroesse liefert dieselben Anschlaege, keiner doppelt, keiner fehlt
+        auto p = cq::makeChop (o, 1.0f, 0.8f, 4242u);
+        auto run = [&] (int block, int rate, int len, int order)
+        {
+            cq::Config c; c.pattern = &p; c.kick = true; c.kickPat = 4; c.ghost = 0.6f; c.fillBars = 4; c.swing = 0.62f; c.rate = rate; c.len = len; c.order = order;
+            const double spb = 60.0 / 123.0 * 44100.0;
+            std::vector<cq::Hit> out; out.reserve (100000);
+            const int total = (int) (spb * 32);
+            double beat = 0.0;
+            for (int pos = 0; pos < total; pos += block)
+            {
+                const int n = std::min (block, total - pos);
+                std::vector<cq::Hit> v; v.reserve (20000);
+                const double e = (pos + n) / spb;
+                cq::collect (c, beat, e, spb, 0, n, v);
+                beat = e;
+                for (auto x : v) { x.offset += pos; out.push_back (x); }
+            }
+            return out;
+        };
+        bool same = true; size_t cnt = 0;
+        for (int rate = 0; rate < cq::kRates; ++rate)
+            for (int order = 0; order < 4; ++order)
+                for (int len : { 16, 7, 1 })
+                {
+                    auto ref = run (1 << 24, rate, len, order);
+                    cnt += ref.size();
+                    for (int bl : { 1, 32, 441, 512, 4096 })
+                    {
+                        if (bl == 1 && (rate != 4 || len != 16)) continue;
+                        auto t = run (bl, rate, len, order);
+                        if (t.size() != ref.size()) { same = false; continue; }
+                        long sr = 0, st = 0; for (auto& x : ref) sr += x.offset; for (auto& x : t) st += x.offset;
+                        if (std::labs (sr - st) > (long) ref.size()) same = false;
+                    }
+                }
+        std::printf ("      %d Anschlaege geprueft\n", (int) cnt);
+        check (same && cnt > 5000, "Blockgroesse egal: nichts doppelt, nichts verloren");
+    }
+
+    // --- Plugin in der DAW ----------------------------------------------------
+    auto setp = [] (ChopperProcessor& p, const String& id, float v) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+    {
+        ChopperProcessor p; Head head; head.bpm = 120.0;
+        p.setPlayHead (&head);
+        p.setPlayConfigDetails (0, 2, 48000.0, 480); p.prepareToPlay (48000.0, 480);
+        setp (p, "mode", 1.0f); setp (p, "bars", 0.0f); setp (p, "vel", 0.0f); setp (p, "cl_on", 0.0f);   // ohne Level-Einfluss und Clipper: 1:1 vergleichbar
+        check (p.loadFile (loop), "Loop laden");
+        bool id = true; for (int i = 0; i < 16; ++i) id &= p.getStep (0, i).on && p.getStep (0, i).pad == i;
+        { String t; for (int v : p.getData()->slices) t << (v - (int) std::lround (v / 6000.0) * 6000) << " "; std::printf ("      Marker neben dem Raster (Samples): %s\n", t.toRawUTF8()); }
+        check (id && ! (p.getPattern (1) == p.getPattern (0)) && ! (p.getPattern (3) == p.getPattern (1)), "Erster Loop: A Original, B-D Varianten");
+
+        AudioBuffer<float> o (2, 480); MidiBuffer m;
+        AudioBuffer<float> rec (2, 96000);
+        auto src = readWav (loop);
+        head.ppq = 0.0;
+        for (int b = 0; b < 200; ++b) { m.clear(); p.processBlock (o, m); for (int c = 0; c < 2; ++c) rec.copyFrom (c, b * 480, o, c, 0, 480); head.ppq += 480.0 / 24000.0; }
+        setp (p, "cl_on", 1.0f);
+        double err = 0.0, en = 0.0;
+        for (int i = 0; i < 90000; ++i) { const double a = rec.getSample (0, i), q = src.getSample (0, i); err += (a - q) * (a - q); en += q * q; }
+        std::printf ("      Pattern A gegen Loop: Abweichung %.1f dB\n", 10.0 * std::log10 (err / en));
+        check (err / en < 0.02, "Pattern A spielt den Loop sample-genau nach");
+
+        head.play = false; m.clear();
+        for (int b = 0; b < 30; ++b) p.processBlock (o, m);
+        check (o.getMagnitude (0, 480) < 1.0e-4f && p.shownStep.load() == -1, "DAW stoppt: Sequencer stoppt");
+        p.setPlay (true);
+        for (int b = 0; b < 5; ++b) p.processBlock (o, m);
+        check (o.getMagnitude (0, 480) > 0.01f, "PLAY laeuft ohne DAW-Transport");
+        p.setPlay (false);
+        for (int b = 0; b < 30; ++b) p.processBlock (o, m);
+        // KEYS
+        setp (p, "seq_trig", 1.0f);
+        m.addEvent (MidiMessage::noteOn (1, 53, 1.0f), 100); p.processBlock (o, m); m.clear();
+        for (int b = 0; b < 5; ++b) p.processBlock (o, m);
+        check (o.getMagnitude (0, 480) > 0.005f, "KEYS: gehaltene Taste spielt");
+        m.addEvent (MidiMessage::noteOff (1, 53), 0); p.processBlock (o, m); m.clear();
+        for (int b = 0; b < 30; ++b) p.processBlock (o, m);
+        check (o.getMagnitude (0, 480) < 1.0e-4f, "KEYS: Loslassen stoppt");
+        setp (p, "seq_trig", 0.0f);
+        m.addEvent (MidiMessage::noteOn (1, 54, 1.0f), 0); p.processBlock (o, m); m.clear();
+        check (p.currentPattern() == 2, "Pattern-Wechsel per MIDI-Note");
+        setp (p, "seq_pat", 0.0f);
+
+        // Exporte
+        p.setHostBpm (120.0);
+        setp (p, "x_bars", 1.0f);
+        auto a = readWav (p.exportSequence (false)), k = readWav (p.exportSequence (true));
+        check (a.getNumSamples() == 192000 && k.getNumSamples() == 192000, "DRAG LOOP / + KICK: genau 2 Takte");
+        double low = 0; for (int i = 0; i < 192000; ++i) low += std::abs (k.getSample (0, i) - a.getSample (0, i));
+        check (a.getMagnitude (0, 192000) > 0.1f && low > 1000.0, "Kick nur in + KICK");
+        std::printf ("      Spitze ohne / mit Kick %.2f / %.2f\n", a.getMagnitude (0, 192000), k.getMagnitude (0, 192000));
+        check (k.getMagnitude (0, 192000) <= 1.0f, "Mit Kick nicht ueber 0 dB");
+        setp (p, "k_on", 1.0f);
+        auto mf = p.exportSequenceMidi();
+        FileInputStream is (mf); MidiFile rd; rd.readFrom (is);
+        int notes = 0, kicks = 0; for (auto* ev : *rd.getTrack (0)) if (ev->message.isNoteOn()) { ++notes; kicks += ev->message.getNoteNumber() == 35; }
+        std::printf ("      MIDI: %d Noten, davon %d Kick\n", notes, kicks);
+        check (kicks == 8 && notes == 40, "DRAG MIDI: Sequenz und Kick");
+
+        // Bearbeiten, Undo, Zustand
+        auto before = p.getPattern (0);
+        p.chopPattern (0); check (! (p.getPattern (0) == before), "CHOP IT aendert das Pattern");
+        p.undoPattern();   check (p.getPattern (0) == before, "UNDO");
+        p.chopPattern (3); setp (p, "p4_len", 11.0f); setp (p, "p4_rate", 6.0f);
+        MemoryBlock st; p.getStateInformation (st);
+        ChopperProcessor q; q.setStateInformation (st.getData(), (int) st.getSize());
+        bool eq = true; for (int i = 0; i < 4; ++i) eq &= q.getPattern (i) == p.getPattern (i);
+        check (eq && q.apvts.getRawParameterValue ("p4_len")->load() == 11.0f, "Zustand: alle Patterns");
+        auto keep = p.getPattern (3); p.loadFile (loop);
+        check (p.getPattern (3) == keep, "Neuer Loop behaelt bearbeitete Patterns");
+        p.initAll(); check (! p.getStep (0, 0).on, "INIT leert die Patterns");
+        p.setPlayHead (nullptr);
+    }
+
+    // --- Stresstest: alles wild, zufaellige Blockgroessen ----------------------
+    {
+        ChopperProcessor p; Head head; p.setPlayHead (&head);
+        p.setPlayConfigDetails (0, 2, 44100.0, 1024); p.prepareToPlay (44100.0, 1024);
+        p.loadFile (loop);
+        setp (p, "k_on", 1.0f); setp (p, "k_ghost", 1.0f); setp (p, "bounce", 1.0f); setp (p, "k_lvl", 6.0f); setp (p, "chop_amt", 1.0f); setp (p, "chop_dens", 1.0f);
+        Random r (3); float pk = 0.0f, jump = 0.0f, last = 0.0f; bool fin = true;
+        for (int b = 0; b < 6000; ++b)
+        {
+            if (b % 200 == 0) { p.chopPattern (p.currentPattern()); setp (p, "seq_pat", (float) r.nextInt (4)); setp (p, "order", (float) r.nextInt (4));
+                                setp (p, ChopperIds::patId (p.currentPattern(), "rate"), (float) r.nextInt (8)); setp (p, "k_pat", (float) r.nextInt (6)); }
+            const int n = 1 + r.nextInt (1024);
+            AudioBuffer<float> o (2, n); MidiBuffer m; p.processBlock (o, m);
+            head.ppq += n / 44100.0 * head.bpm / 60.0; if (b % 777 == 0) head.ppq = r.nextInt (64) + 0.37;
+            for (int i = 0; i < n; ++i) { const float v = o.getSample (0, i); fin &= std::isfinite (v); pk = jmax (pk, std::abs (v)); jump = jmax (jump, std::abs (v - last)); last = v; }
+        }
+        std::printf ("      Spitze %.3f\n", pk);
+        check (fin && pk < 1.01f, "Stresstest: kein NaN, nicht ueber 0 dB");
+        p.setPlayHead (nullptr);
+    }
+    // --- Kick -------------------------------------------------------------------
+    {
+        cq::KickSynth k; k.prepare (48000.0); cq::KickParams kp; kp.click = 0.0f;
+        std::vector<float> x (48000, 0.0f); k.trigger (1.0f); k.render (x.data(), 9600, kp); k.trigger (1.0f); k.render (x.data() + 9600, 38400, kp);
+        float pk = 0, jump = 0; for (int i = 1; i < 48000; ++i) { pk = std::max (pk, std::abs (x[(size_t) i])); jump = std::max (jump, std::abs (x[(size_t) i] - x[(size_t) i - 1])); }
+        std::printf ("      Kick Spitze %.2f, groesster Sprung %.3f\n", pk, jump);
+        check (pk > 0.8f && pk < 1.15f && jump < 0.15f && ! k.active(), "Kick: Pegel, kein Knacksen beim Retrigger, endet");
+    }
+
+    // --- Bilder und Hoerprobe ------------------------------------------------------
+    if (argc > 1)
+    {
+        File dir (argv[1]); dir.createDirectory();
+        ChopperProcessor p; p.setPlayConfigDetails (0, 2, 48000.0, 512); p.prepareToPlay (48000.0, 512);
+        setp (p, "k_on", 1.0f); setp (p, "k_ghost", 0.3f); setp (p, "bars", 0.0f);
+        p.loadFile (argc > 2 ? File (argv[2]) : loop);
+        for (int t = 0; t < 4; ++t)
+        {
+            setp (p, "theme", (float) t); setp (p, "seq_pat", (float) t);
+            if (t == 1)   // Beispiel mit stummen Steps, Oktaven und Reglern
+            {
+                for (int i : { 3, 6, 11, 14 }) p.setStepOn (1, i, false);
+                for (auto [i, o] : { std::pair<int, int> { 2, 1 }, { 7, -1 }, { 10, 2 } }) { auto s = p.getStep (1, i); s.pitch = 12 * o; p.setStep (1, i, s); }
+                setp (p, "c3_dly", 0.5f); setp (p, "c5_rm", 0.4f); setp (p, "c8_color", -0.4f); setp (p, "c10_vol", -9.0f); setp (p, "c13_vol", -5.0f); setp (p, "theme", 0.0f);
+            }
+            std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+            ed->setSize (ChopperEditor::W, ChopperEditor::H);
+            p.setPlay (true);
+            AudioBuffer<float> o (2, 512); MidiBuffer m;
+            for (int b = 0; b < 100; ++b) { p.processBlock (o, m); }
+            MessageManager::getInstance()->runDispatchLoopUntil (150);
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds());
+            auto f = dir.getChildFile ("theme" + String (t) + ".png"); f.deleteFile();
+            FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
+        }
+        for (int i = 0; i < 4; ++i) { setp (p, "seq_pat", (float) i); p.exportSequence (true).copyFileTo (dir.getChildFile ("pattern" + String (i) + ".wav")); }
+    }
+    std::printf ("%s (%d Fehler)\n", fails == 0 ? "ALLES OK" : "FEHLER", fails);
+    return fails;
+}

@@ -8,6 +8,7 @@
 #include <memory>
 #include "Slicer.h"
 #include "Effects.h"
+#include "Sequencer.h"
 
 namespace ChopperIds
 {
@@ -38,6 +39,10 @@ namespace ChopperIds
             { "WIDE",   0.85f, 0.60f, -0.5f, -10.0f } } };
         return p;
     }
+    inline juce::String patId (int i, const char* what) { return "p" + juce::String (i + 1) + "_" + what; }
+    inline juce::StringArray rateNames()  { return { "1/2", "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T" }; }
+    inline juce::StringArray orderNames() { return { "FORWARD", "REVERSE", "PING-PONG", "RANDOM" }; }
+    inline juce::StringArray kickNames()  { juce::StringArray a; for (int i = 0; i < cq::kKickPatterns; ++i) a.add (cq::kickPattern (i).name); return a; }
     inline juce::StringArray delayTimeNames() { return { "1/16", "1/8", "1/8D", "1/4", "1/4D", "1/2", "1/8T", "1/4T" }; }
     inline double delayTimeBeats (int i)
     {
@@ -131,11 +136,33 @@ public:
 
     // Export fuer Drag-and-Drop
     juce::File exportSlice (int slice);
-    juce::File exportMidi();
-    juce::File exportRender();   // Loop offline durch Mixer und Effekte rechnen
     juce::File exportTake();     // die letzten Takte aus dem Mitschnitt
     bool hasTake() const { return takeWritten.load() > 0; }
     void setOfflineBpm (double bpm) { forcedBpm.store (bpm); }
+
+    // Sequencer. Patterns liegen als atomare Steps, damit Oberflaeche und Audio-Thread sich nie blockieren
+    static constexpr int kickNote = 35;         // B0 spielt die Kick
+    static constexpr int patFirstNote = 52;     // E2..G2 = Pattern A..D
+    cq::Step getStep (int pat, int step) const { return cq::Step::unpack (seqSteps[(size_t) pat][(size_t) step].load()); }
+    void setStep (int pat, int step, const cq::Step& s);
+    void setStepOn (int pat, int step, bool on);   // ON / MUTE
+    void previewStep (int step) { previewStopRequest.store (false); previewStepRequest.store (step); }
+    cq::Pattern getPattern (int pat) const;
+    int currentPattern() const { return juce::jlimit (0, cq::kPatterns - 1, juce::roundToInt (pSeqPat->load())); }
+    void pushPatternUndo();                     // vor jeder Aenderung von Hand
+    void undoPattern();
+    bool canUndoPattern() const { return ! patUndo.empty(); }
+    void originalPattern (int pat);             // Loop auf 16 Steps, RATE passend zu BARS
+    void chopPattern (int pat);                 // CHOP IT
+    void clearPattern (int pat);
+    void copyPattern (int from, int to);
+    void setPlay (bool b) { uiPlay.store (b); }
+    bool isPlayOn() const { return uiPlay.load(); }
+    bool isHostPlaying() const { return hostPlaying.load(); }
+    bool hasHostTempo() const { return hostTempo.load(); }
+    juce::File exportSequence (bool withKick);  // Sequenz offline durch Mixer und Effekte
+    juce::File exportSequenceMidi();
+    std::atomic<int> shownStep { -1 }, shownKick { -1 }, patVersion { 0 }, kickHits { 0 };
 
     // Snapshots (Message-Thread, ausser recall per MIDI-Note)
     static constexpr int snapFirstNote = 60;    // C3
@@ -159,7 +186,7 @@ public:
 
     // Zustand der Oberflaeche (wird im Projekt gespeichert)
     int uiBank = 0, uiDelayPreset = 0, uiRoomPreset = 1, uiSelectedPad = 0;
-    bool uiFoldTail = true;   // DRAG AUDIO: Effekt-Fahnen an den Loop-Anfang falten
+    bool uiFoldTail = true;   // WAV-Export: Effekt-Fahnen an den Loop-Anfang falten
 
 private:
     void timerCallback() override;
@@ -201,9 +228,31 @@ private:
         int dir = 1;          // 1 = vorwaerts, -1 = rueckwaerts (BOUNCE)
         float gain = 1.0f, fade = 1.0f, fadeStep = 0.0f;
         int age = 0;
+        double life = -1.0;   // Restlaenge in Samples (Sequencer), < 0 = unbegrenzt
+        float pitch = 0.0f;   // Halbtoene aus dem Step
     };
     Voice* startVoice (int chan, int slice, float velocity, const SampleData& d);
     void renderVoices (const SampleData& d, int offset, int n);
+
+    // Sequencer
+    std::array<std::array<std::atomic<std::uint64_t>, cq::kSteps>, cq::kPatterns> seqSteps {};
+    std::array<std::array<std::atomic<float>*, 2>, cq::kPatterns> pPat {};   // rate, len
+    std::vector<std::array<cq::Pattern, cq::kPatterns>> patUndo;
+    bool patFresh = true;                       // Patterns noch unberuehrt: folgen den Slices
+    int patSeenVersion = -1, patSeenBars = -1;
+    std::uint32_t chopSeed = 0x2f6e2b1u;
+    void storePattern (int pat, const cq::Pattern& p);
+    cq::Pattern loopAsPattern() const;
+    void seedPatterns();
+    cq::Config seqConfig (int pat, cq::Pattern& buffer) const;
+    std::vector<cq::Hit> hits;
+    std::atomic<bool> uiPlay { false }, hostPlaying { false }, hostTempo { false };
+    double freeBeat = 0.0, expectedBeat = 0.0;
+    bool wasRunning = false, wasHost = false;
+    int heldPat = -1;                           // KEYS: gehaltene Pattern-Taste
+    cq::KickSynth kick;
+    juce::AudioBuffer<float> kickBuf;
+    float lastKick = 0.0f;
 
     static constexpr int maxVoices = 32;
     std::array<Voice, maxVoices> voices;
@@ -221,7 +270,7 @@ private:
     // Pads aus der Oberflaeche
     juce::SpinLock uiMidiLock;
     juce::MidiBuffer uiMidi;
-    std::atomic<int> previewRequest { -1 };
+    std::atomic<int> previewRequest { -1 }, previewStepRequest { -1 };
     std::atomic<bool> previewStopRequest { false };
 
     // Mixer und Effekte
@@ -252,7 +301,9 @@ private:
     std::array<ChanParams, ChopperIds::numPads> cp {};
     std::atomic<float> *pTrOn, *pTrAtt, *pTrSus, *pDlTime, *pDlFb, *pDlTone, *pDlRet, *pDlPp,
                        *pRmSize, *pRmDecay, *pRmTone, *pRmRet, *pClOn, *pClHard, *pClDrive, *pClMix, *pOut, *pVel, *pGate, *pBounce,
-                       *pMode, *pSens, *pBars, *pSlices, *pSnap;
+                       *pMode, *pSens, *pBars, *pSlices, *pSnap,
+                       *pSeqOn, *pSeqTrig, *pSeqPat, *pSwing, *pOrder, *pChopAmt, *pChopDens, *pXBars, *pBpm,
+                       *pKickOn, *pKickPat, *pKickTune, *pKickDecay, *pKickPunch, *pKickClick, *pKickGhost, *pKickFill, *pKickLvl;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChopperProcessor)
 };

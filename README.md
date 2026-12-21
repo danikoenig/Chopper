@@ -1,9 +1,17 @@
 # CHOPPER
 
-Free sampler and sequencer plugin for macOS by Dani Koenig. Work in progress.
+Free loop chopper by Dani Koenig. macOS (Apple Silicon), VST3, Audio Unit, CLAP and Standalone.
 
-CHOPPER is the fusion of CHOP (slicer sampler) and Grinder (step sequencer): drop in a loop, it is cut into up to 16 slices, and a step sequencer plays the slices in a new order, with its own pitch, volume and probability per step. A kick generator with several patterns gives you the pulse. The result can be dragged out as audio or MIDI, with or without the kick.
+CHOPPER is the fusion of [CHOP](https://github.com/danikoenig/Chop) and [Grinder](https://github.com/danikoenig/Grinder): drop in a loop, it is cut into up to 16 slices, and a 16-step sequencer plays them in a new order. Every step is a channel strip with slice, on / mute, octave, color, delay, room, gain, pitch and volume. CHOP IT makes new patterns from the loop, a kick generator with 6 patterns gives the pulse, and the result goes into your DAW by drag and drop, with or without the kick.
 
-Status: the code base is CHOP 1.6 under the new name (slicer, 16 pads, mixer, PITCH, BOUNCE, snapshots). The sequencer and the kick generator are the next steps, see CONCEPT.md.
+**Download:** [Releases](https://github.com/danikoenig/chopper/releases) – `Chopper-Installer.pkg` (signed and notarized).
+See `INSTALL.txt` for details.
 
-Formats: VST3, AU, Standalone (CLAP planned), macOS Apple Silicon.
+## Build
+
+```
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --target Chopper_VST3 Chopper_AU Chopper_CLAP Chopper_Standalone
+```
+
+JUCE 8.0.4 and clap-juce-extensions are fetched automatically.
