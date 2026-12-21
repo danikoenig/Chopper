@@ -201,8 +201,9 @@ void Room::process (float* l, float* r, int n, const RoomParams& p)
             pos[i] = (pos[i] + 1) % len[i];
             if (i & 1) outR += y; else outL += y;
         }
-        l[s] = outL * 0.4f;
-        r[s] = outR * 0.4f;
+        // lauter als bei CHOP (dort 0.4): sonst ist der Raum auch bei vollem Send kaum zu hoeren
+        l[s] = outL * 1.13f;
+        r[s] = outR * 1.13f;
     }
 }
 

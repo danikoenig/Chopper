@@ -64,14 +64,14 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (dbStr)));
     l.add (std::make_unique<AudioParameterBool> (pid ("dl_pp"), "Delay Ping-Pong", false));
     // Room
-    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_size"), "Room Size", NormalisableRange<float> (0.0f, 1.0f), 0.3f,
+    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_size"), "Room Size", NormalisableRange<float> (0.0f, 1.0f), 0.5f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
-    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_decay"), "Room Decay", NormalisableRange<float> (0.0f, 1.0f), 0.3f,
+    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_decay"), "Room Decay", NormalisableRange<float> (0.0f, 1.0f), 0.5f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
                                                   { return String (0.15f * std::pow (2.0f / 0.15f, v), 2) + " s"; })));
-    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_tone"), "Room Tone", NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
+    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_tone"), "Room Tone", NormalisableRange<float> (-1.0f, 1.0f), -0.3f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (bip)));
-    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_ret"), "Room Return", NormalisableRange<float> (-60.0f, 6.0f), -14.0f,
+    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_ret"), "Room Return", NormalisableRange<float> (-60.0f, 6.0f), -12.0f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (dbStr)));
     // Clipper und Ausgang
     l.add (std::make_unique<AudioParameterBool> (pid ("cl_on"), "Clipper On", true));
@@ -467,58 +467,170 @@ juce::File ChopperProcessor::cacheDir()
     return d;
 }
 
-bool ChopperProcessor::loadFile (const File& f, bool guessBars)
+bool ChopperProcessor::loadFile (const File& f, bool guessBars, int frames)
 {
     std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (f));
-    if (reader == nullptr || reader->lengthInSamples < 64)
+    if (reader == nullptr || reader->lengthInSamples < 64 || reader->sampleRate <= 0.0)
         return false;
 
-    const int len = (int) jmin<int64> (reader->lengthInSamples, (int64) (reader->sampleRate * 30.0));   // hoechstens 30 s
+    const double rate = reader->sampleRate;
+    int64 want = frames > 0 ? (int64) frames : (int64) (rate * 40.0);
+    int newBars = -1;
+    if (guessBars)
+    {
+        const auto info = LoopInfo::detect ((double) reader->lengthInSamples / rate, f.getFileNameWithoutExtension(),
+                                            hostTempo.load() ? hostBpm.load() : 0.0);
+        if (info.bars > 0)
+        {
+            // hoechstens 8 Takte: laengere Dateien werden nach Takt 8 abgeschnitten
+            const int b = jmin (8, info.bars);
+            want = (int64) std::llround (info.seconds * b / info.bars * rate);
+            newBars = b == 1 ? 0 : (b == 2 ? 1 : (b == 4 ? 2 : 3));
+        }
+    }
+    const int len = (int) jlimit<int64> (64, reader->lengthInSamples, want);
     auto buf = std::make_shared<AudioBuffer<float>> (2, len);
     reader->read (buf.get(), 0, len, 0, true, true);
     if (reader->numChannels == 1)
         buf->copyFrom (1, 0, *buf, 0, 0, len);
 
-    // Kopie im eigenen Ordner, damit das Projekt auch ohne die Originaldatei funktioniert
-    File stored = f;
-    auto dir = cacheDir();
-    if (! f.isAChildOf (dir))
-    {
-        const String key = String::toHexString ((int64) (f.getFullPathName().hashCode64() ^ f.getSize()));
-        auto target = dir.getChildFile (key + "_" + f.getFileName());
-        if (target.existsAsFile() || f.copyFileTo (target))
-            stored = target;
-    }
-
     auto d = std::make_shared<SampleData>();
     d->audio = buf;
-    d->sampleRate = reader->sampleRate;
+    d->sampleRate = rate;
     d->name = f.getFileNameWithoutExtension();
-    d->path = stored.getFullPathName();
-    analysis = Slicer::analyse (*buf, d->sampleRate);
-    if (guessBars && hostBpm.load() > 20.0)
+    d->path = f.getFullPathName();
+    d->storedName = f.isAChildOf (cacheDir()) ? f.getFileName()
+                                              : String::toHexString ((int64) (f.getFullPathName().hashCode64() ^ f.getSize())) + "_" + f.getFileName();
+
+    const auto wasOriginal = originalFlags();
+    if (guessBars && getData() != nullptr)   // fuer A / B merken, samt Markern
     {
-        // BARS so waehlen, dass das Loop-Tempo am naechsten beim Host-Tempo liegt
-        const double secs = (double) buf->getNumSamples() / d->sampleRate;
-        int best = 0; double bestErr = 1.0e9;
-        for (int k = 0; k < 4; ++k)
-        {
-            const double bpm = (1 << k) * 4.0 * 60.0 / secs;
-            const double err = std::abs (std::log (bpm / hostBpm.load()));
-            if (err < bestErr) { bestErr = err; best = k; }
-        }
-        if (bestErr < 0.2)   // nur bei klarer Uebereinstimmung (rund 20 %)
-            if (auto* pb = apvts.getParameter ("bars")) pb->setValueNotifyingHost (pb->convertTo0to1 ((float) best));
+        lastData = std::make_shared<SampleData> (*getData());
+        lastAnalysis = analysis;
+        lastBars = roundToInt (pBars->load());
     }
+    analysis = Slicer::analyse (*buf, rate);
+    if (newBars >= 0)
+        if (auto* pb = apvts.getParameter ("bars")) pb->setValueNotifyingHost (pb->convertTo0to1 ((float) newBars));
     rebuild (d, false);
-    // Ohne DAW-Tempo (Standalone): Tempo vom Loop uebernehmen
-    if (guessBars && ! hostTempo.load())
+    // Ohne DAW-Tempo (Standalone): Tempo vom Loop uebernehmen, aber nie waehrend der Sequencer laeuft
+    if (guessBars && ! hostTempo.load() && ! uiPlay.load())
     {
         const double lb = getLoopBpm();
         if (lb >= 60.0 && lb <= 200.0) { auto* pb = apvts.getParameter ("bpm"); pb->setValueNotifyingHost (pb->convertTo0to1 ((float) lb)); }
     }
     if (patFresh) seedPatterns();   // schon bearbeitete Patterns bleiben und spielen den neuen Loop
+    else if (guessBars) followOriginals (wasOriginal);
     return true;
+}
+
+// Welche Patterns sind noch der unveraenderte Loop?
+std::array<bool, cq::kPatterns> ChopperProcessor::originalFlags() const
+{
+    std::array<bool, cq::kPatterns> r {};
+    if (getData() == nullptr) return r;
+    const auto o = loopAsPattern();
+    for (int i = 0; i < cq::kPatterns; ++i) r[(size_t) i] = getPattern (i) == o;
+    return r;
+}
+
+// Nach einem Loop-Wechsel: ORIGINAL bleibt ORIGINAL (neuer Loop, passende RATE)
+void ChopperProcessor::followOriginals (const std::array<bool, cq::kPatterns>& was)
+{
+    static const int rateFor[4] = { 4, 2, 1, 0 };
+    for (int i = 0; i < cq::kPatterns; ++i)
+        if (was[(size_t) i])
+        {
+            storePattern (i, loopAsPattern());
+            auto* r = apvts.getParameter (patId (i, "rate"));
+            r->setValueNotifyingHost (r->convertTo0to1 ((float) rateFor[jlimit (0, 3, roundToInt (pBars->load()))]));
+        }
+}
+
+File ChopperProcessor::loadedSource() const
+{
+    auto d = getData();
+    return d != nullptr && File::isAbsolutePath (d->path) ? File (d->path) : File();
+}
+
+void ChopperProcessor::swapLastLoop()
+{
+    if (lastData == nullptr) return;
+    const auto was = originalFlags();
+    auto cur = getData() != nullptr ? std::make_shared<SampleData> (*getData()) : nullptr;
+    auto next = lastData;
+    const int nextBars = lastBars;
+    std::swap (analysis, lastAnalysis);
+    lastBars = roundToInt (pBars->load());
+    lastData = cur;
+    auto* pb = apvts.getParameter ("bars");
+    pb->setValueNotifyingHost (pb->convertTo0to1 ((float) nextBars));
+    lastSettings = currentSettings(); haveSettings = true;
+    publish (next);
+    if (patFresh) seedPatterns(); else followOriginals (was);
+}
+
+// Kopie im eigenen Ordner, damit das Projekt auch ohne die Originaldatei funktioniert.
+// Erst beim Speichern: beim Durchhoeren soll sich der Ordner nicht fuellen
+String ChopperProcessor::ensureStored (const SampleData& d)
+{
+    const auto target = cacheDir().getChildFile (d.storedName);
+    if (d.storedName.isNotEmpty() && (target.existsAsFile() || File (d.path).copyFileTo (target))) return target.getFullPathName();
+    return d.path;
+}
+
+//==============================================================================
+bool ChopperProcessor::previewLoop (const File& f)
+{
+    std::unique_ptr<AudioFormatReader> reader (formats.createReaderFor (f));
+    if (reader == nullptr || reader->lengthInSamples < 64 || reader->sampleRate <= 0.0) return false;
+    auto p = std::make_shared<LoopPlayer>();
+    p->rate = reader->sampleRate;
+    const auto info = LoopInfo::detect ((double) reader->lengthInSamples / p->rate, f.getFileNameWithoutExtension(), 0.0);
+    const int len = (int) jlimit<int64> (64, reader->lengthInSamples, (int64) (jmin (40.0, info.seconds) * p->rate));
+    p->audio.setSize (2, len);
+    reader->read (&p->audio, 0, len, 0, true, true);
+    if (reader->numChannels == 1) p->audio.copyFrom (1, 0, p->audio, 0, 0, len);
+    loopKeep.push_back (p);   // haelt den Speicher, bis der Audio-Thread sicher weiter ist
+    previewFile = f;
+    const SpinLock::ScopedLockType sl (loopLock);
+    loopNext = p;
+    return true;
+}
+
+void ChopperProcessor::stopLoopPreview()
+{
+    previewFile = File();
+    const SpinLock::ScopedLockType sl (loopLock);
+    loopNext = nullptr;
+}
+
+void ChopperProcessor::renderLoopPreview (float* l, float* r, int n)
+{
+    std::shared_ptr<LoopPlayer> next;
+    {
+        const SpinLock::ScopedTryLockType sl (loopLock);
+        if (! sl.isLocked()) next = loopNow; else next = loopNext;
+    }
+    if (hostPlaying.load() || uiPlay.load()) next = nullptr;   // der Sequencer hat Vorrang
+    const float step = (float) (1.0 / (sr * 0.005));
+    for (int i = 0; i < n; ++i)
+    {
+        if (next != loopNow)   // weich aus, dann wechseln
+        {
+            loopGain -= step;
+            if (loopGain <= 0.0f || loopNow == nullptr) { loopNow = next; loopPos = 0.0; loopGain = 0.0f; }
+        }
+        else if (loopGain < 1.0f) loopGain = jmin (1.0f, loopGain + step);
+        if (loopNow == nullptr) return;
+        const auto& a = loopNow->audio;
+        const int len = a.getNumSamples(), p0 = (int) loopPos, p1 = p0 + 1 < len ? p0 + 1 : 0;
+        const float fr = (float) (loopPos - p0);
+        l[i] += loopGain * (a.getSample (0, p0) + fr * (a.getSample (0, p1) - a.getSample (0, p0)));
+        r[i] += loopGain * (a.getSample (1, p0) + fr * (a.getSample (1, p1) - a.getSample (1, p0)));
+        loopPos += loopNow->rate / sr;
+        while (loopPos >= len) loopPos -= len;
+    }
 }
 
 std::shared_ptr<const SampleData> ChopperProcessor::getData() const
@@ -530,6 +642,7 @@ std::shared_ptr<const SampleData> ChopperProcessor::getData() const
 void ChopperProcessor::unloadSample()
 {
     haveSettings = false;
+    stopLoopPreview();
     publish (nullptr);
 }
 
@@ -888,6 +1001,9 @@ void ChopperProcessor::timerCallback()
     }
     if (patFresh && getData() != nullptr && (patSeenVersion != dataVersion.load() || patSeenBars != roundToInt (pBars->load())))
         seedPatterns();
+    // Vorhoeren endet, sobald der Sequencer laeuft
+    if (previewFile != File() && isRunning()) stopLoopPreview();
+    while (loopKeep.size() > 8) loopKeep.erase (loopKeep.begin());
     // alte Momentaufnahmen hier freigeben, nicht im Audio-Thread
     SpinLock::ScopedTryLockType gl (graveLock);
     if (gl.isLocked()) graveyard.clear();
@@ -1053,23 +1169,6 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     if (! gotTempo) hostBpm.store (pBpm->load());   // Standalone: eigenes Tempo
     hostPlaying.store (playing);
 
-    // aktuelle Momentaufnahme holen
-    {
-        SpinLock::ScopedTryLockType sl (dataLock);
-        if (sl.isLocked() && data != audioData)
-        {
-            SpinLock::ScopedTryLockType gl (graveLock);
-            if (gl.isLocked())
-            {
-                // Stimmen eines anderen Samples beenden (bei neuen Markern laufen sie weiter)
-                if (audioData == nullptr || data == nullptr || audioData->audio != data->audio)
-                    for (auto& v : voices) v.active = false;
-                if (audioData) graveyard.push_back (audioData);
-                audioData = data;
-            }
-        }
-    }
-
     {
         SpinLock::ScopedTryLockType sl (snapsLock);
         if (sl.isLocked() && snaps != snapsAudio) snapsAudio = snaps;
@@ -1086,6 +1185,32 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
 
     chanBuf.clear (0, n);
     kickBuf.clear (0, n);
+    // aktuelle Momentaufnahme holen
+    {
+        SpinLock::ScopedTryLockType sl (dataLock);
+        if (sl.isLocked() && data != audioData)
+        {
+            SpinLock::ScopedTryLockType gl (graveLock);
+            if (gl.isLocked())
+            {
+                // Stimmen eines anderen Samples beenden (bei neuen Markern laufen sie weiter)
+                if (audioData == nullptr || data == nullptr || audioData->audio != data->audio)
+                {
+                    // alten Loop in diesem Block ausblenden statt hart abschneiden
+                    if (audioData != nullptr && audioData->audio != nullptr)
+                    {
+                        for (auto& v : voices)
+                            if (v.active) { v.stopping = true; v.fadeStep = jmax (v.fadeStep, 1.0f / (float) jmax (1, jmin (n, (int) (sr * 0.004)))); }
+                        renderVoices (*audioData, 0, n);
+                    }
+                    for (auto& v : voices) v.active = false;
+                }
+                if (audioData) graveyard.push_back (audioData);
+                audioData = data;
+            }
+        }
+    }
+
     const SampleData* d = audioData.get();
     const bool ready = d != nullptr && d->audio != nullptr && ! d->slices.empty();
 
@@ -1179,7 +1304,7 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             const auto& h = hits[nextHit++];
             renderPart (h.offset);
             if (h.kick) { kick.trigger (h.vel); kickHits.fetch_add (1); continue; }
-            const int slice = ready ? d->padSlice[(size_t) h.pad] : -1;
+            const int slice = ready ? d->sliceFor (h.pad) : -1;
             if (slice < 0) continue;
             const float vel = 1.0f - pVel->load() * (1.0f - h.vel);
             if (auto* v = startVoice (h.step, slice, vel, *d))
@@ -1234,7 +1359,7 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         {
             // C1 bis D#2 spielen die 16 Kanalzuege des aktuellen Patterns (Slice, Oktave, Reverse)
             const auto st = getStep (currentPattern(), pad);
-            const int slice = d->padSlice[(size_t) st.pad];
+            const int slice = d->sliceFor (st.pad);
             const float vs = pVel->load();
             const float vel = 1.0f - vs * (1.0f - m.getFloatVelocity());
             if (slice >= 0)
@@ -1261,7 +1386,7 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     if (ps >= 0 && ready)   // Vorhoeren eines Kanalzugs
     {
         const auto st = getStep (currentPattern(), ps);
-        const int slice = d->padSlice[(size_t) st.pad];
+        const int slice = d->sliceFor (st.pad);
         if (slice >= 0)
             if (auto* v = startVoice (ps, slice, 1.0f, *d))
             {
@@ -1408,6 +1533,7 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         }
         takeWritten.store (w + n);
     }
+    if (forcedBpm.load() <= 0.0) renderLoopPreview (outL, outR, n);   // nicht im Mitschnitt und nicht im Export
     outPeakL.store (jmax (pkL, outPeakL.load() * 0.9f));
     outPeakR.store (jmax (pkR, outPeakR.load() * 0.9f));
 }
@@ -1618,7 +1744,10 @@ void ChopperProcessor::getStateInformation (MemoryBlock& destData)
     if (auto d = getData())
     {
         ValueTree s ("SAMPLE");
-        s.setProperty ("path", d->path, nullptr);
+        s.setProperty ("path", ensureStored (*d), nullptr);
+        s.setProperty ("source", d->path, nullptr);
+        s.setProperty ("name", d->name, nullptr);
+        s.setProperty ("frames", d->length(), nullptr);
         StringArray sl; for (int v : d->slices) sl.add (String (v));
         StringArray pm; for (int v : d->padSlice) pm.add (String (v));
         s.setProperty ("slices", sl.joinIntoString (","), nullptr);
@@ -1637,6 +1766,7 @@ void ChopperProcessor::getStateInformation (MemoryBlock& destData)
     ui.setProperty ("rmPreset", uiRoomPreset, nullptr);
     ui.setProperty ("pad", uiSelectedPad, nullptr);
     ui.setProperty ("fold", uiFoldTail, nullptr);
+    ui.setProperty ("browser", uiBrowser, nullptr);
     {
         String sn;
         auto l = getSnapshots();
@@ -1669,9 +1799,10 @@ void ChopperProcessor::setStateInformation (const void* bytes, int size)
     {
         uiBank = ui.getProperty ("bank", 0);
         uiDelayPreset = ui.getProperty ("dlPreset", 0);
-        uiRoomPreset = ui.getProperty ("rmPreset", 1);
+        uiRoomPreset = ui.getProperty ("rmPreset", 2);
         uiSelectedPad = ui.getProperty ("pad", 0);
         uiFoldTail = ui.getProperty ("fold", true);
+        uiBrowser = ui.getProperty ("browser", false);
         currentSnapName = ui.getProperty ("snap", String()).toString();
         currentSnap.store (-1);
         if (auto l = getSnapshots())
@@ -1681,8 +1812,15 @@ void ChopperProcessor::setStateInformation (const void* bytes, int size)
     if (s.isValid())
     {
         const File f (s.getProperty ("path").toString());
-        if (f.existsAsFile() && loadFile (f))
+        if (f.existsAsFile() && loadFile (f, false, (int) s.getProperty ("frames", 0)))
         {
+            if (s.hasProperty ("source"))
+            {
+                auto ds = std::make_shared<SampleData> (*getData());
+                ds->path = s.getProperty ("source").toString();
+                ds->name = s.getProperty ("name").toString();
+                publish (ds);
+            }
             auto ints = [&s] (const char* key)
             {
                 std::vector<int> v;

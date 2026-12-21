@@ -9,6 +9,7 @@
 #include "Slicer.h"
 #include "Effects.h"
 #include "Sequencer.h"
+#include "LoopInfo.h"
 
 namespace ChopperIds
 {
@@ -32,11 +33,11 @@ namespace ChopperIds
     inline const std::array<RoomPreset, 5>& roomPresets()
     {
         static const std::array<RoomPreset, 5> p { {
-            { "TIGHT",  0.10f, 0.10f,  0.0f, -16.0f },
-            { "BOOTH",  0.30f, 0.30f,  0.0f, -14.0f },
+            { "TIGHT",  0.10f, 0.10f,  0.0f, -12.0f },
+            { "BOOTH",  0.30f, 0.30f,  0.0f, -12.0f },
             { "STUDIO", 0.50f, 0.50f, -0.3f, -12.0f },
             { "GARAGE", 0.55f, 0.75f,  0.5f, -12.0f },
-            { "WIDE",   0.85f, 0.60f, -0.5f, -10.0f } } };
+            { "WIDE",   0.85f, 0.60f, -0.5f, -12.0f } } };
         return p;
     }
     inline juce::String patId (int i, const char* what) { return "p" + juce::String (i + 1) + "_" + what; }
@@ -56,13 +57,20 @@ struct SampleData
 {
     std::shared_ptr<const juce::AudioBuffer<float>> audio;   // immer stereo
     double sampleRate = 44100.0;
-    juce::String name, path;
+    juce::String name, path;                                  // path = Originaldatei
+    juce::String storedName;                                  // Name der Kopie im Projekt-Ordner
     std::vector<int> slices;                                  // Startpunkte, aufsteigend, erster = 0
     std::vector<int> inactive;                                // Marker ueber dem 16er-Limit (grau)
     std::vector<int> locked, removed, moved;                  // Handarbeit im Transient-Mode
     bool isLocked (int pos) const { return std::find (locked.begin(), locked.end(), pos) != locked.end(); }
     std::array<int, ChopperIds::numPads> padSlice {};            // Slice je Pad, -1 = leer
     int length() const { return audio ? audio->getNumSamples() : 0; }
+    // Slice fuer einen Step. Hat der Loop weniger Slices, geht es vorne weiter statt stumm zu bleiben
+    int sliceFor (int pad) const
+    {
+        const int s = padSlice[(size_t) pad];
+        return s >= 0 || slices.empty() ? s : pad % (int) slices.size();
+    }
     int sliceStart (int s) const { return slices[(size_t) s]; }
     int sliceEnd (int s) const { return s + 1 < (int) slices.size() ? slices[(size_t) s + 1] : length(); }
 };
@@ -108,7 +116,16 @@ public:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     // Sample und Slices (Message-Thread)
-    bool loadFile (const juce::File& f, bool guessBars = false);   // guessBars: BARS nach Host-Tempo waehlen
+    // guessBars: Taktzahl erkennen und BARS setzen. frames > 0: genau so viele Samples nehmen (Projekt laden)
+    bool loadFile (const juce::File& f, bool guessBars = false, int frames = 0);
+    juce::File loadedSource() const;
+    void swapLastLoop();                                          // A / B: zwischen den letzten zwei Loops
+    bool canSwapLoop() const { return lastData != nullptr; }
+    bool isRunning() const { return hostPlaying.load() || uiPlay.load(); }
+    // Loop im Originaltempo vorhoeren, ohne ihn zu laden
+    bool previewLoop (const juce::File& f);
+    void stopLoopPreview();
+    juce::File previewSource() const { return previewFile; }
     void unloadSample();                                          // Sample-Slot leeren
     void initAll();                                               // alles auf Anfang, ohne Sample
     std::shared_ptr<const SampleData> getData() const;
@@ -127,7 +144,7 @@ public:
     void resetMarkers();                                          // alles zurueck auf automatisch
     double getLoopBpm() const;
     double getHostBpm() const { return hostBpm.load(); }
-    void setHostBpm (double b) { hostBpm.store (b); }
+    void setHostBpm (double b) { hostBpm.store (b); hostTempo.store (b > 20.0); }
 
     // Spielen aus der Oberflaeche
     void triggerPad (int pad, float velocity = 1.0f);
@@ -185,7 +202,8 @@ public:
     std::atomic<int> dataVersion { 0 };
 
     // Zustand der Oberflaeche (wird im Projekt gespeichert)
-    int uiBank = 0, uiDelayPreset = 0, uiRoomPreset = 1, uiSelectedPad = 0;
+    int uiBank = 0, uiDelayPreset = 0, uiRoomPreset = 2, uiSelectedPad = 0;
+    bool uiBrowser = false;   // Loop-Ordner aufgeklappt
     bool uiFoldTail = true;   // WAV-Export: Effekt-Fahnen an den Loop-Anfang falten
 
 private:
@@ -233,6 +251,22 @@ private:
     };
     Voice* startVoice (int chan, int slice, float velocity, const SampleData& d);
     void renderVoices (const SampleData& d, int offset, int n);
+
+    // A / B und Vorhoeren
+    std::shared_ptr<SampleData> lastData;
+    Slicer::Analysis lastAnalysis;
+    int lastBars = 0;
+    void followOriginals (const std::array<bool, cq::kPatterns>& wasOriginal);
+    std::array<bool, cq::kPatterns> originalFlags() const;
+    static juce::String ensureStored (const SampleData& d);
+    struct LoopPlayer { juce::AudioBuffer<float> audio; double rate = 44100.0; };
+    juce::SpinLock loopLock;
+    std::shared_ptr<LoopPlayer> loopNext, loopNow;   // Next: Message-Thread, Now: Audio-Thread
+    std::vector<std::shared_ptr<LoopPlayer>> loopKeep;
+    juce::File previewFile;
+    double loopPos = 0.0;
+    float loopGain = 0.0f;
+    void renderLoopPreview (float* l, float* r, int n);
 
     // Sequencer
     std::array<std::array<std::atomic<std::uint64_t>, cq::kSteps>, cq::kPatterns> seqSteps {};

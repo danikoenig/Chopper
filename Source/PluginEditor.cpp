@@ -267,7 +267,7 @@ void StepStrip::paint (Graphics& g)
 
     // Slice
     auto d = ed.proc.getData();
-    const int slice = d ? d->padSlice[(size_t) st.pad] : -1;
+    const int slice = d ? d->sliceFor (st.pad) : -1;
     auto sr = sliceR().toFloat();
     g.setColour (T.inset);
     g.fillRoundedRectangle (sr, 3.0f);
@@ -1038,11 +1038,14 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     applyTheme (roundToInt (proc.apvts.getRawParameterValue ("theme")->load()));
     layout();
 
-    setResizable (true, true);
-    getConstrainer()->setFixedAspectRatio ((double) W / (double) H);
-    setResizeLimits (W / 2, H / 2, W * 3 / 2, H * 3 / 2);
     updateSequencer();
-    setSize (roundToInt (W * 0.8f), roundToInt (H * 0.8f));
+    browser = std::make_unique<LoopBrowser> (*this);
+    addChildComponent (*browser);
+    browseBtn.setTooltip ("Your loop folders: click to listen, double-click to load");
+    browseBtn.onClick = [this] { showBrowser (! proc.uiBrowser); };
+    content.addAndMakeVisible (browseBtn);
+    browseBtn.setBounds (headerR.getX() + 296, headerR.getY() + 9, 96, 26);
+    showBrowser (proc.uiBrowser);
     refreshAll();
     updateSnapButton();
     startTimerHz (30);
@@ -1056,9 +1059,35 @@ ChopperEditor::~ChopperEditor()
 
 void ChopperEditor::resized()
 {
-    const float s = (float) getWidth() / (float) W;
+    const float s = (float) getWidth() / (float) fullW();
+    const int off = proc.uiBrowser ? browserW : 0;
     content.setBounds (0, 0, W, H);
-    content.setTransform (AffineTransform::scale (s));
+    content.setTransform (AffineTransform::translation ((float) off, 0.0f).scaled (s));
+    if (browser != nullptr)
+    {
+        browser->setBounds (10, 14, browserW - 14, H - 28);
+        browser->setTransform (AffineTransform::scale (s));
+    }
+}
+
+void ChopperEditor::showBrowser (bool open)
+{
+    // Massstab behalten und das Fenster nach links verbreitern, ausser der Bildschirm ist zu klein
+    float s = getWidth() > 0 ? (float) getHeight() / (float) H : 0.8f;
+    proc.uiBrowser = open;
+    if (auto* disp = Desktop::getInstance().getDisplays().getPrimaryDisplay())
+        if (disp->userArea.getWidth() > 600) s = jmin (s, (float) disp->userArea.getWidth() * 0.98f / (float) fullW());
+    s = jmax (0.5f, s);
+    setResizable (true, true);
+    getConstrainer()->setFixedAspectRatio ((double) fullW() / (double) H);
+    setResizeLimits (fullW() / 2, H / 2, fullW() * 3 / 2, H * 3 / 2);
+    browser->setVisible (open);
+    if (open) browser->rebuild();
+    browseBtn.getProperties().set ("on", open);
+    browseBtn.repaint();
+    setSize (roundToInt ((float) fullW() * s), roundToInt ((float) H * s));
+    resized();
+    repaint();
 }
 
 void ChopperEditor::layout()
@@ -1211,6 +1240,7 @@ void ChopperEditor::applyTheme (int idx)
     themeIdx = idx;
     lnf.setTheme (&ChopperColours::themeFor (idx));
     sendLookAndFeelChange();
+    if (browser != nullptr) browser->applyLook();
     content.repaint();
 }
 
@@ -1479,12 +1509,18 @@ void ChopperEditor::Content::mouseDown (const MouseEvent& e)
 bool ChopperEditor::isInterestedInFileDrag (const StringArray& files)
 {
     for (auto& f : files)
-        if (File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg")) return true;
+        if (File (f).isDirectory() || File (f).hasFileExtension ("wav;aif;aiff;flac;mp3;ogg")) return true;
     return false;
 }
 
 void ChopperEditor::filesDropped (const StringArray& files, int, int)
 {
+    if (File (files[0]).isDirectory())   // Ordner aufs Fenster: in den Browser
+    {
+        if (! proc.uiBrowser) showBrowser (true);
+        browser->addFolder (File (files[0]));
+        return;
+    }
     for (auto& f : files)
         if (proc.loadFile (File (f), true)) { selSlice = 0; refreshAll(); return; }
 }
@@ -1494,6 +1530,7 @@ void ChopperEditor::refreshAll()
     lastVersion = proc.dataVersion.load();
     wave.refresh();
     for (auto* z : strips) z->refresh();
+    if (browser != nullptr) browser->repaint();
     content.repaint();
 }
 

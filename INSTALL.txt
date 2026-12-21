@@ -103,7 +103,8 @@ Components), otherwise the plugin may show up twice.
 
 
 HOW TO USE (SHORT)
-- Drop a loop (WAV, AIFF, FLAC) on the window. Set BARS to its length.
+- Drop a loop (WAV, AIFF, FLAC) on the window, or open LOOPS and add a folder.
+  Click = listen. While it plays, a click swaps the loop in place.
 - Press PLAY, or start your DAW: the 16 steps play the slices of the loop.
 - Each step is a channel strip: slice, ON / MUTE, OCT, COLOR, DELAY, ROOM,
   GAIN, PITCH and volume. Right-click: reverse and repeats.
@@ -247,7 +248,8 @@ Plug-Ins/Components), sonst erscheint das Plugin eventuell doppelt.
 
 
 KURZ ZUR BEDIENUNG
-- Zieh einen Loop (WAV, AIFF, FLAC) ins Fenster. BARS auf seine Länge stellen.
+- Zieh einen Loop (WAV, AIFF, FLAC) ins Fenster oder öffne LOOPS und füge einen
+  Ordner hinzu. Klick = vorhören. Im Lauf tauscht ein Klick den Loop direkt aus.
 - PLAY drücken oder die DAW starten: Die 16 Steps spielen die Slices des Loops.
 - Jeder Step ist ein Kanalzug: Slice, ON / MUTE, OCT, COLOR, DELAY, ROOM,
   GAIN, PITCH und Lautstärke. Rechtsklick: Reverse und Wiederholungen.

@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "Look.h"
+#include "LoopBrowser.h"
 
 class ChopperEditor;
 
@@ -185,7 +186,7 @@ public:
     explicit ChopperEditor (ChopperProcessor&);
     ~ChopperEditor() override;
     void resized() override;
-    void paint (juce::Graphics&) override {}
+    void paint (juce::Graphics& g) override { g.fillAll (T().bgBottom); }
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int, int) override;
@@ -202,7 +203,7 @@ public:
     void openFileChooser();
     void refreshAll();
 
-    static constexpr int W = 1640, H = 900;
+    static constexpr int W = 1640, H = 900, browserW = 300;
 
 private:
     struct Content : juce::Component
@@ -253,6 +254,12 @@ private:
     std::unique_ptr<ParamKnob> trAtt, trSus, dlTime, dlFb, dlTone, dlRet, rmSize, rmDecay, rmTone, rmRet, clDrive, clMix, outGain;
     std::unique_ptr<Segmented> clMode;
     PopButton dlPreset, rmPreset;
+
+    // Loop-Ordner
+    void showBrowser (bool open);
+    int fullW() const { return W + (proc.uiBrowser ? browserW : 0); }
+    juce::TextButton browseBtn { "LOOPS" };
+    std::unique_ptr<LoopBrowser> browser;
 
     // Sequencer und Kick
     void setPattern (int p);

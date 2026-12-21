@@ -40,6 +40,7 @@ struct Head : AudioPlayHead
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
+    if (argc > 1 && String (argv[1]) == "window") { Component c; c.setSize (100, 100); c.addToDesktop (0); c.setVisible (true); MessageManager::getInstance()->runDispatchLoopUntil (300); std::printf ("window ok\n"); return 0; }
     int fails = 0;
     auto check = [&] (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "ok  " : "FAIL", what); if (! ok) ++fails; };
     auto loop = makeLoop (48000.0, 120.0);
@@ -177,6 +178,52 @@ int main (int argc, char** argv)
         p.setPlayHead (nullptr);
     }
 
+    // --- Taktzahl erkennen ------------------------------------------------------
+    {
+        auto L = [] (double bars, double bpm, const char* n, double host = 0.0) { return LoopInfo::detect (bars * 240.0 / bpm, n, host); };
+        bool ok = true;
+        for (double bpm : { 90.0, 100.0, 118.0, 124.0, 128.0, 140.0, 165.0 })
+            for (int b : { 1, 2, 4, 8, 16 }) { auto r = L (b, bpm, "Perc Loop 03"); ok &= r.bars == b && std::abs (r.bpm - bpm) < 0.1; }
+        check (ok, "BARS: 1 bis 16 Takte, 90 bis 165 BPM ohne Hinweis");
+        check (L (4, 72.0, "Dub 72bpm").bars == 4 && L (2, 174.0, "DnB_174").bars == 2, "BARS: Tempo aus dem Dateinamen");
+        check (L (2, 80.0, "Loop", 80.0).bars == 2, "BARS: DAW-Tempo entscheidet");
+        auto t = L (4.3, 124.0, "Shaker 124 bpm");
+        check (t.bars == 4 && std::abs (t.seconds - 4 * 240.0 / 124.0) < 1e-6, "BARS: Fahne hinter dem letzten Takt faellt weg");
+    }
+    // --- Loop im laufenden Pattern tauschen, A / B, Vorhoeren ------------------------
+    {
+        ChopperProcessor p; p.setPlayConfigDetails (0, 2, 48000.0, 256); p.prepareToPlay (48000.0, 256);
+        auto dir = File::getSpecialLocation (File::tempDirectory).getChildFile ("chopper_swap"); dir.createDirectory();
+        auto f1 = dir.getChildFile ("one.wav"), f2 = dir.getChildFile ("two 126 bpm.wav");
+        loop.copyFileTo (f1);
+        makeLoop (48000.0, 63.0).copyFileTo (f2);   // 1 Takt bei 63 = 2 Takte bei 126
+        makeLoop (48000.0, 120.0);
+        AudioBuffer<float> o (2, 256); MidiBuffer m;
+        auto run = [&] (int n, float& pk) { pk = 0; for (int b = 0; b < n; ++b) { p.processBlock (o, m); pk = jmax (pk, o.getMagnitude (0, 256)); } };
+        float pk = 0;
+        check (p.previewLoop (f1), "Vorhoeren startet"); run (40, pk);
+        check (pk > 0.3f && p.getData() == nullptr, "Vorhoeren klingt, ohne zu laden");
+        p.stopLoopPreview(); run (10, pk); run (4, pk);
+        check (pk < 1e-5f, "Vorhoeren stoppt");
+        p.loadFile (f1, true);
+        check (std::abs (p.getLoopBpm() - 120.0) < 0.1 && std::abs (p.apvts.getRawParameterValue ("bpm")->load() - 120.0f) < 0.1f, "Laden stellt BARS und Tempo");
+        p.chopPattern (1); auto keep = p.getPattern (1);
+        p.setPlay (true); run (50, pk);
+        const auto step0 = p.shownKick.load();
+        p.loadFile (f2, true);
+        check (std::abs (p.getLoopBpm() - 126.0) < 0.2 && std::abs (p.apvts.getRawParameterValue ("bpm")->load() - 120.0f) < 0.1f, "Tausch im Lauf: BARS passt, Tempo bleibt");
+        check (p.getPattern (1) == keep && (int) p.apvts.getRawParameterValue ("p1_rate")->load() == 2, "Tausch im Lauf: Pattern bleibt, ORIGINAL folgt dem neuen Loop");
+        run (2, pk); check (p.isPlayOn() && p.shownKick.load() >= step0 && p.shownKick.load() <= step0 + 1, "Sequencer laeuft weiter");
+        run (100, pk); check (pk > 0.05f, "neuer Loop klingt sofort");
+        p.addMarker (30000, false); const auto edited = p.getData()->slices;
+        p.swapLastLoop(); check (p.loadedSource() == f1 && std::abs (p.getLoopBpm() - 120.0) < 0.1, "A / B: zurueck zum vorigen Loop");
+        p.swapLastLoop(); check (p.loadedSource() == f2 && p.getData()->slices == edited, "A / B: Marker bleiben erhalten");
+        MemoryBlock st; p.getStateInformation (st);
+        f1.deleteFile(); f2.deleteFile();
+        ChopperProcessor q; q.setStateInformation (st.getData(), (int) st.getSize());
+        check (q.getData() != nullptr && q.getData()->length() == p.getData()->length() && q.getData()->slices == edited && q.getData()->name == p.getData()->name, "Projekt laedt auch ohne die Originaldatei");
+    }
+
     // --- Stresstest: alles wild, zufaellige Blockgroessen ----------------------
     {
         ChopperProcessor p; Head head; p.setPlayHead (&head);
@@ -212,10 +259,11 @@ int main (int argc, char** argv)
         File dir (argv[1]); dir.createDirectory();
         ChopperProcessor p; p.setPlayConfigDetails (0, 2, 48000.0, 512); p.prepareToPlay (48000.0, 512);
         setp (p, "k_on", 1.0f); setp (p, "k_ghost", 0.3f); setp (p, "bars", 0.0f);
-        p.loadFile (argc > 2 ? File (argv[2]) : loop);
+        p.loadFile (argc > 2 ? File (argv[2]) : loop, argc > 2);
         for (int t = 0; t < 4; ++t)
         {
             setp (p, "theme", (float) t); setp (p, "seq_pat", (float) t);
+            p.uiBrowser = t == 1;
             if (t == 1)   // Beispiel mit stummen Steps, Oktaven und Reglern
             {
                 for (int i : { 3, 6, 11, 14 }) p.setStepOn (1, i, false);
@@ -223,11 +271,11 @@ int main (int argc, char** argv)
                 setp (p, "c3_dly", 0.5f); setp (p, "c5_rm", 0.4f); setp (p, "c8_color", -0.4f); setp (p, "c10_vol", -9.0f); setp (p, "c13_vol", -5.0f); setp (p, "theme", 0.0f);
             }
             std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
-            ed->setSize (ChopperEditor::W, ChopperEditor::H);
+            ed->setSize (ChopperEditor::W + (p.uiBrowser ? ChopperEditor::browserW : 0), ChopperEditor::H);
             p.setPlay (true);
             AudioBuffer<float> o (2, 512); MidiBuffer m;
             for (int b = 0; b < 100; ++b) { p.processBlock (o, m); }
-            MessageManager::getInstance()->runDispatchLoopUntil (150);
+            MessageManager::getInstance()->runDispatchLoopUntil (400);
             auto img = ed->createComponentSnapshot (ed->getLocalBounds());
             auto f = dir.getChildFile ("theme" + String (t) + ".png"); f.deleteFile();
             FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
