@@ -290,6 +290,7 @@ void StepStrip::paint (Graphics& g)
     if (st.on) button (onR(), "ON", T.acc, true, 10.0f);
     else       button (onR(), "MUTE", T.textDim, false, 10.0f);
     const int oct = st.pitch / 12;
+    button (offR(), st.nudge == 0 ? String ("OFFSET") : "+" + String (st.nudge) + "/16", T.blue, st.nudge != 0, 10.0f);
     button (octR(), oct == 0 ? String ("OCT") : (oct > 0 ? "+" : "") + String (oct) + " OCT", T.blue, oct != 0, 10.0f);
 }
 
@@ -311,6 +312,13 @@ void StepStrip::mouseDown (const MouseEvent& e)
     {
         p.pushPatternUndo();
         p.setStepOn (pat, index, ! st.on);
+    }
+    else if (offR().contains (e.getPosition()))
+    {
+        // jeder Klick ein Sechzehntel spaeter: 0, +1, +2, +3. Mit Shift zurueck
+        p.pushPatternUndo();
+        st.nudge = (st.nudge + (e.mods.isShiftDown() ? 3 : 1)) % 4;
+        p.setStep (pat, index, st);
     }
     else if (octR().contains (e.getPosition()))
     {
@@ -975,6 +983,9 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     knob (dlTone, "dl_tone", "TONE", true);   knob (dlRet, "dl_ret", "RETURN", false);
     knob (rmSize, "rm_size", "SIZE", false);  knob (rmDecay, "rm_decay", "DECAY", false);
     knob (rmTone, "rm_tone", "TONE", true);   knob (rmRet, "rm_ret", "RETURN", false);
+    knob (dlAll, "dl_all", "ALL", false);     knob (rmAll, "rm_all", "ALL", false);
+    dlAll->slider.setTooltip ("Sends every slice to the delay, on top of the sends in the strips");
+    rmAll->slider.setTooltip ("Sends every slice to the room, on top of the sends in the strips");
     knob (clDrive, "cl_drive", "DRIVE", false);
     knob (clMix, "cl_mix", "MIX", false);
     knob (outGain, "out", "GAIN", false);
@@ -999,6 +1010,12 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
         b->onMenu = [this, i] { showPatternMenu (i); };
         content.addAndMakeVisible (b);
     }
+    shiftL.onClick = [this] { proc.shiftPattern (proc.currentPattern(), -1); };
+    shiftR.onClick = [this] { proc.shiftPattern (proc.currentPattern(), 1); };
+    shiftL.setTooltip ("Shift the whole pattern one step earlier");
+    shiftR.setTooltip ("Shift the whole pattern one step later");
+    content.addAndMakeVisible (shiftL);
+    content.addAndMakeVisible (shiftR);
     origBtn.onClick = [this] { proc.originalPattern (proc.currentPattern()); };
     origBtn.setTooltip ("The loop in its own order, as a starting point");
     chopBtn.onClick = [this] { proc.chopPattern (proc.currentPattern()); };
@@ -1117,12 +1134,12 @@ void ChopperEditor::layout()
     {
         auto c = fxCard (1);
         dlPreset.setBounds (c.getX() + 14, c.getY() + 16, 110, 20);
-        dlTime->setBounds (fxRow (1, 0)); dlFb->setBounds (fxRow (1, 1)); dlTone->setBounds (fxRow (1, 2)); dlRet->setBounds (fxRow (1, 3));
+        dlTime->setBounds (fxRow (1, 0)); dlFb->setBounds (fxRow (1, 1)); dlTone->setBounds (fxRow (1, 2)); dlRet->setBounds (fxRow (1, 3)); dlAll->setBounds (fxRow (1, 4));
     }
     {
         auto c = fxCard (2);
         rmPreset.setBounds (c.getX() + 14, c.getY() + 16, 110, 20);
-        rmSize->setBounds (fxRow (2, 0)); rmDecay->setBounds (fxRow (2, 1)); rmTone->setBounds (fxRow (2, 2)); rmRet->setBounds (fxRow (2, 3));
+        rmSize->setBounds (fxRow (2, 0)); rmDecay->setBounds (fxRow (2, 1)); rmTone->setBounds (fxRow (2, 2)); rmRet->setBounds (fxRow (2, 3)); rmAll->setBounds (fxRow (2, 4));
     }
     {
         auto c = fxCard (3);
@@ -1158,6 +1175,8 @@ void ChopperEditor::layout()
         snapBtn.setBounds (x, y2 + 1, 150, 24);  x += 160;
         depthKnob->setBounds (x, y2 - 5, 90, 36); x += 100;
         resetBtn.setBounds (x, y2, 104, sh);
+        shiftL.setBounds (x + 104 + 58, y2 + 1, 30, 24);
+        shiftR.setBounds (x + 104 + 92, y2 + 1, 30, 24);
         xBarsPop.setBounds (seqR.getRight() - 14 - 92, y2 + 2, 92, 22);
     }
     for (int i = 0; i < strips.size(); ++i)
@@ -1691,12 +1710,13 @@ void ChopperEditor::paintContent (Graphics& g)
         g.setColour (T.textDim);
         g.setFont (lnf.F (9.5f));
         auto lab = [&] (const char* t, const Component& c, int w) { g.drawText (t, c.getX() - w - 6, c.getY(), w, c.getHeight(), Justification::centredRight, false); };
-        lab ("RATE", ratePop, 32); lab ("STEPS", lenBox, 44); lab ("ORDER", orderPop, 44); lab ("DRAG LENGTH", xBarsPop, 90);
+        lab ("RATE", ratePop, 32); lab ("SHIFT", shiftL, 40); lab ("STEPS", lenBox, 44); lab ("ORDER", orderPop, 44); lab ("DRAG LENGTH", xBarsPop, 90);
         const int x = seqR.getX() + 14;
         auto row = [&] (const char* t, int y, int h) { g.drawText (t, x, stripY + y, 50, h, Justification::centredLeft, false); };
         row ("SLICE", 4, StepStrip::sliceH - 4);
         row ("ON", StepStrip::onY, 20);
         row ("OCTAVE", StepStrip::octY, 20);
+        row ("OFFSET", StepStrip::offY, 20);
         const char* kn[] = { "COLOR", "DELAY", "ROOM", "GAIN", "PITCH" };
         for (int i = 0; i < 5; ++i) row (kn[i], StepStrip::knobY + i * StepStrip::knobH, 42);
         row ("VOLUME", StepStrip::knobY + 5 * StepStrip::knobH + 4, stripH - StepStrip::knobY - 5 * StepStrip::knobH - 10);

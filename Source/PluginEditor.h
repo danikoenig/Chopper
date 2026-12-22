@@ -149,12 +149,13 @@ public:
     float glow = 0.0f;
     int lastHits = 0;
     std::unique_ptr<ParamKnob> color, dly, rm, gain, pitch, vol;
-    static constexpr int sliceH = 44, onY = 50, octY = 74, knobY = 102, knobH = 46;
+    static constexpr int sliceH = 44, onY = 50, octY = 74, offY = 98, knobY = 124, knobH = 46;
 private:
     void showMenu();
     juce::Rectangle<int> sliceR() const { return { 4, 4, getWidth() - 8, sliceH - 4 }; }
     juce::Rectangle<int> onR() const    { return { 4, onY, getWidth() - 8, 20 }; }
     juce::Rectangle<int> octR() const   { return { 4, octY, getWidth() - 8, 20 }; }
+    juce::Rectangle<int> offR() const   { return { 4, offY, getWidth() - 8, 20 }; }
     ChopperEditor& ed;
     int index, startPad = 0;
     bool hover = false, dragging = false, moved = false;
@@ -251,7 +252,7 @@ private:
     juce::String snapText;
 
     std::unique_ptr<LedButton> trOn, clOn;
-    std::unique_ptr<ParamKnob> trAtt, trSus, dlTime, dlFb, dlTone, dlRet, rmSize, rmDecay, rmTone, rmRet, clDrive, clMix, outGain;
+    std::unique_ptr<ParamKnob> trAtt, trSus, dlTime, dlFb, dlTone, dlAll, rmAll, dlRet, rmSize, rmDecay, rmTone, rmRet, clDrive, clMix, outGain;
     std::unique_ptr<Segmented> clMode;
     PopButton dlPreset, rmPreset;
 
@@ -266,6 +267,7 @@ private:
     void updateSequencer();
     void showPatternMenu (int p);
     KickView kickView { *this };
+    juce::TextButton shiftL { "<" }, shiftR { ">" };
     juce::TextButton playBtn { "PLAY" }, origBtn { "ORIGINAL" }, chopBtn { "CHOP IT" }, patUndoBtn { "UNDO" };
     struct PatButton : juce::TextButton
     {

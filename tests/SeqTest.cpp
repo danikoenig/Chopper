@@ -178,6 +178,37 @@ int main (int argc, char** argv)
         p.setPlayHead (nullptr);
     }
 
+    // --- OFFSET, SHIFT, ALL ---------------------------------------------------------
+    {
+        cq::Pattern p; p[0].on = true; p[0].pad = 3; p[0].nudge = 2; p[8].on = true; p[8].pad = 5; p[15].on = true; p[15].nudge = 3;
+        cq::Config c; c.pattern = &p; c.rate = 4;
+        std::vector<cq::Hit> h; h.reserve (64);
+        const double spb = 1000.0;
+        cq::collect (c, 0.0, 8.0, spb, 0, 8000, h);
+        // Takt 1: Step 16 aus dem Takt davor (+3/16) und Step 1 (+2/16) auf Beat 0.5, Step 9 auf 2.0, Step 16 auf 4.5; Takt 2 gleich
+        std::vector<int> got, want { 500, 500, 2000, 4500, 4500, 6000 };
+        for (auto& x : h) got.push_back (x.offset);
+        std::sort (got.begin(), got.end());
+        std::vector<cq::Hit> b; b.reserve (64);
+        for (double t = 0.0; t < 8.0; t += 0.37) cq::collect (c, t, std::min (8.0, t + 0.37), spb, (int) std::lround (t * spb), 8000, b);
+        std::vector<int> gb; for (auto& x : b) gb.push_back (x.offset); std::sort (gb.begin(), gb.end());
+        bool near = gb.size() == want.size(); for (size_t k = 0; near && k < gb.size(); ++k) near = std::abs (gb[k] - want[k]) <= 1;
+        check (got == want && near, "OFFSET: Sechzehntel spaeter, auch ueber Takt- und Blockgrenzen");
+        cq::rotate (p, 16, 1);
+        check (p[1].on && p[1].pad == 3 && p[1].nudge == 2 && p[9].on && p[0].on && p[0].nudge == 3, "SHIFT dreht das Pattern um einen Step");
+        cq::rotate (p, 16, -1);
+        check (p[0].pad == 3 && p[8].pad == 5, "SHIFT zurueck");
+    }
+    {
+        ChopperProcessor p; p.setPlayConfigDetails (0, 2, 48000.0, 512); p.prepareToPlay (48000.0, 512);
+        setp (p, "bars", 0.0f); p.loadFile (loop); p.setHostBpm (120.0); setp (p, "x_bars", 0.0f);
+        auto dry = readWav (p.exportSequence (false));
+        setp (p, "rm_all", 1.0f); setp (p, "dl_all", 0.6f);
+        auto wet = readWav (p.exportSequence (false));
+        double d = 0; for (int i = 0; i < dry.getNumSamples(); ++i) d += std::abs (wet.getSample (0, i) - dry.getSample (0, i));
+        check (d > 100.0, "ALL schickt alle Slices in Delay und Room");
+    }
+
     // --- Taktzahl erkennen ------------------------------------------------------
     {
         auto L = [] (double bars, double bpm, const char* n, double host = 0.0) { return LoopInfo::detect (bars * 240.0 / bpm, n, host); };
@@ -268,6 +299,8 @@ int main (int argc, char** argv)
             {
                 for (int i : { 3, 6, 11, 14 }) p.setStepOn (1, i, false);
                 for (auto [i, o] : { std::pair<int, int> { 2, 1 }, { 7, -1 }, { 10, 2 } }) { auto s = p.getStep (1, i); s.pitch = 12 * o; p.setStep (1, i, s); }
+                { auto s3 = p.getStep (1, 4); s3.nudge = 2; p.setStep (1, 4, s3); }
+                setp (p, "rm_all", 0.25f);
                 setp (p, "c3_dly", 0.5f); setp (p, "c5_rm", 0.4f); setp (p, "c8_color", -0.4f); setp (p, "c10_vol", -9.0f); setp (p, "c13_vol", -5.0f); setp (p, "theme", 0.0f);
             }
             std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());

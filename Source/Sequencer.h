@@ -25,13 +25,14 @@ struct Step
     int chance = 100;   // 0..100 %
     int ratchet = 1;    // 1..4
     int lenQ = 4;       // Laenge in Viertel-Steps, 1..64
+    int nudge = 0;      // OFFSET: spaeter um 0..3 Sechzehntel
 
     bool operator== (const Step& o) const { return pack() == o.pack(); }
     std::uint64_t pack() const
     {
         return (std::uint64_t) (on ? 1 : 0) | (std::uint64_t) (rev ? 1 : 0) << 1 | (std::uint64_t) (pad & 15) << 2
              | (std::uint64_t) (pitch + 32) << 6 | (std::uint64_t) vel << 12 | (std::uint64_t) chance << 19
-             | (std::uint64_t) ratchet << 26 | (std::uint64_t) lenQ << 29;
+             | (std::uint64_t) ratchet << 26 | (std::uint64_t) lenQ << 29 | (std::uint64_t) (nudge & 3) << 36;
     }
     static Step unpack (std::uint64_t v)
     {
@@ -42,6 +43,7 @@ struct Step
         s.chance = std::clamp ((int) (v >> 19 & 127), 0, 100);
         s.ratchet = std::clamp ((int) (v >> 26 & 7), 1, 4);
         s.lenQ = std::clamp ((int) (v >> 29 & 127), 1, 64);
+        s.nudge = (int) (v >> 36 & 3);
         return s;
     }
 };
@@ -103,6 +105,16 @@ inline void switchOn (Pattern& p, int i)
     p[(size_t) i].lenQ = std::min (64, d * 4);
     for (int j = i - 1; j >= 0; --j)
         if (p[(size_t) j].on) { p[(size_t) j].lenQ = std::min (p[(size_t) j].lenQ, (i - j) * 4); break; }
+}
+
+// SHIFT: aktive Steps (0..len-1) um eine Stelle drehen, dir +1 = spaeter
+inline void rotate (Pattern& p, int len, int dir)
+{
+    len = std::clamp (len, 1, kSteps);
+    if (len < 2) return;
+    if (dir > 0) std::rotate (p.begin(), p.begin() + (len - 1), p.begin() + len);
+    else         std::rotate (p.begin(), p.begin() + 1, p.begin() + len);
+    legatoLengths (p);
 }
 
 // CHOP IT: aus dem Original ein neues Pattern ableiten. amount 0 und density 0.5 = Original
@@ -220,13 +232,13 @@ inline void collect (const Config& c, double b0, double b1, double spb, int base
     if (c.seq && c.pattern != nullptr)
     {
         const double rb = kRateBeats[std::clamp (c.rate, 0, kRates - 1)];
-        const auto k0 = (std::int64_t) std::floor (b0 / rb) - 2, k1 = (std::int64_t) std::floor (b1 / rb) + 1;
+        const auto k0 = (std::int64_t) std::floor ((b0 - 1.0) / rb) - 2, k1 = (std::int64_t) std::floor (b1 / rb) + 1;
         for (auto k = k0; k <= k1; ++k)
         {
             const int idx = stepIndex (k, c.len, c.order);
             const auto& s = (*c.pattern)[(size_t) idx];
             if (! s.on || (s.chance < 100 && (int) (hash32 (k, 23u) % 100u) >= s.chance)) continue;
-            const double t0 = (double) k * rb + ((k & 1) ? (double) sw * rb : 0.0), sub = rb / s.ratchet;
+            const double t0 = (double) k * rb + ((k & 1) ? (double) sw * rb : 0.0) + s.nudge * 0.25, sub = rb / s.ratchet;
             for (int j = 0; j < s.ratchet; ++j)
             {
                 const double t = t0 + j * sub;

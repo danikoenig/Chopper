@@ -60,6 +60,10 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
                                                   AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " %"; })));
     l.add (std::make_unique<AudioParameterFloat> (pid ("dl_tone"), "Delay Tone", NormalisableRange<float> (-1.0f, 1.0f), 0.0f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (bip)));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("dl_all"), "Delay Send All", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("rm_all"), "Room Send All", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
     l.add (std::make_unique<AudioParameterFloat> (pid ("dl_ret"), "Delay Return", NormalisableRange<float> (-60.0f, 6.0f), -8.0f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (dbStr)));
     l.add (std::make_unique<AudioParameterBool> (pid ("dl_pp"), "Delay Ping-Pong", false));
@@ -155,6 +159,7 @@ ChopperProcessor::ChopperProcessor()
     auto P = [this] (const char* id) { return apvts.getRawParameterValue (id); };
     pTrOn = P ("tr_on"); pTrAtt = P ("tr_att"); pTrSus = P ("tr_sus");
     pDlTime = P ("dl_time"); pDlFb = P ("dl_fb"); pDlTone = P ("dl_tone"); pDlRet = P ("dl_ret"); pDlPp = P ("dl_pp");
+    pDlAll = P ("dl_all"); pRmAll = P ("rm_all");
     pRmSize = P ("rm_size"); pRmDecay = P ("rm_decay"); pRmTone = P ("rm_tone"); pRmRet = P ("rm_ret");
     pClOn = P ("cl_on"); pClHard = P ("cl_hard"); pClDrive = P ("cl_drive"); pClMix = P ("cl_mix"); pVel = P ("vel"); pGate = P ("gate"); pBounce = P ("bounce"); pOut = P ("out");
     pMode = P ("mode"); pSens = P ("sens"); pBars = P ("bars"); pSlices = P ("slices"); pSnap = P ("snap");
@@ -742,6 +747,15 @@ void ChopperProcessor::chopPattern (int pat)
     patFresh = false;
     chopSeed = cq::hash32 ((int64) chopSeed, 5u) | 1u;
     storePattern (pat, cq::makeChop (loopAsPattern(), pChopAmt->load(), pChopDens->load(), chopSeed));
+}
+
+void ChopperProcessor::shiftPattern (int pat, int dir)
+{
+    pushPatternUndo();
+    patFresh = false;
+    auto p = getPattern (pat);
+    cq::rotate (p, roundToInt (pPat[(size_t) pat][1]->load()), dir);
+    storePattern (pat, p);
 }
 
 void ChopperProcessor::clearPattern (int pat) { pushPatternUndo(); patFresh = false; storePattern (pat, {}); }
@@ -1417,7 +1431,8 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         auto& p = cp[(size_t) c];
         const float vol = p.vol->load();
         const float g = (vol <= -59.9f ? 0.0f : Decibels::decibelsToGain (vol)) * Decibels::decibelsToGain (p.gain->load());
-        const float sd = p.dly->load(), sm = p.rm->load();
+        // ALL schickt jeden Kanal zusaetzlich in den Effekt
+        const float sd = jmin (1.0f, p.dly->load() + pDlAll->load()), sm = jmin (1.0f, p.rm->load() + pRmAll->load());
         if (idle[(size_t) c] > (int) (sr * 2.0))
         {
             lastGain[(size_t) c] = g; lastDly[(size_t) c] = sd; lastRm[(size_t) c] = sm;
