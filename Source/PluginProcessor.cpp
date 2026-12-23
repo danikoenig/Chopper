@@ -102,6 +102,8 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "gate", 3 }, "Gate (Note Length)", true));
     // 1.4.0: BOUNCE - am Slice-Ende rueckwaerts weiterlaufen, solange die Note gehalten wird (wie der Alternating Loop des S950)
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "bounce", 4 }, "Bounce (Alternating Loop)", false));
+    // MONO: jede neue Slice blendet alle anderen aus, wie ein REX-Player in Mono
+    l.add (std::make_unique<AudioParameterBool> (ParameterID { "mono", 5 }, "Mono", false));
 
     // Sequencer
     l.add (std::make_unique<AudioParameterBool> (pid ("seq_on"), "Sequencer On", true));
@@ -170,7 +172,7 @@ ChopperProcessor::ChopperProcessor()
     pDlTime = P ("dl_time"); pDlFb = P ("dl_fb"); pDlTone = P ("dl_tone"); pDlRet = P ("dl_ret"); pDlPp = P ("dl_pp");
     pDlAll = P ("dl_all"); pRmAll = P ("rm_all");
     pRmSize = P ("rm_size"); pRmDecay = P ("rm_decay"); pRmTone = P ("rm_tone"); pRmRet = P ("rm_ret");
-    pClOn = P ("cl_on"); pClHard = P ("cl_hard"); pClDrive = P ("cl_drive"); pClMix = P ("cl_mix"); pVel = P ("vel"); pGate = P ("gate"); pBounce = P ("bounce"); pOut = P ("out");
+    pClOn = P ("cl_on"); pClHard = P ("cl_hard"); pClDrive = P ("cl_drive"); pClMix = P ("cl_mix"); pVel = P ("vel"); pGate = P ("gate"); pBounce = P ("bounce"); pMono = P ("mono"); pOut = P ("out");
     pMode = P ("mode"); pSens = P ("sens"); pBars = P ("bars"); pSlices = P ("slices"); pSnap = P ("snap");
 
     pSeqOn = P ("seq_on"); pSeqTrig = P ("seq_trig"); pSeqPat = P ("seq_pat"); pSwing = P ("swing"); pOrder = P ("order");
@@ -1100,13 +1102,15 @@ ChopperProcessor::Voice* ChopperProcessor::startVoice (int chan, int slice, floa
 {
     if (! isPositiveAndBelow (slice, (int) d.slices.size())) return nullptr;
 
-    // Mute Group: andere Pads derselben Gruppe (und das Pad selbst) abschneiden
+    // Mute Group: andere Pads derselben Gruppe (und das Pad selbst) abschneiden. MONO: alle
     const int grp = roundToInt (cp[(size_t) chan].grp->load());
+    const bool mono = pMono->load() > 0.5f;
     for (auto& v : voices)
     {
         if (! v.active || v.stopping) continue;
         bool choke = false;
-        if (grp > 0)
+        if (mono) choke = ! v.preview;
+        else if (grp > 0)
             choke = v.chan == chan || roundToInt (cp[(size_t) v.chan].grp->load()) == grp;
         if (choke)
         {

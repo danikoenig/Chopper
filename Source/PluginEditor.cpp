@@ -997,6 +997,8 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     content.addAndMakeVisible (*gateLed);
     bounceLed = std::make_unique<LedButton> (*this, P ("bounce"), "BOUNCE");
     content.addAndMakeVisible (*bounceLed);
+    monoLed = std::make_unique<LedButton> (*this, P ("mono"), "MONO");
+    content.addAndMakeVisible (*monoLed);
 
     // Mixer
     resetBtn.onClick = [this] { doReset(); };
@@ -1195,10 +1197,11 @@ void ChopperEditor::layout()
         sensKnob->setBounds (x + 250, y + 24, 60, 58);
         barsSeg->setBounds (x, y + 90, 150, 26);
         slicesSeg->setBounds (x + 170, y + 90, 138, 26);
-        gateLed->setBounds (x, y + 128, 66, 22);
-        bounceLed->setBounds (x + 78, y + 128, 80, 22);
-        split2.setBounds (x + 172, y + 126, 66, 24);
-        split4.setBounds (x + 242, y + 126, 66, 24);
+        gateLed->setBounds (x, y + 128, 58, 22);
+        monoLed->setBounds (x + 60, y + 128, 60, 22);
+        bounceLed->setBounds (x + 122, y + 128, 76, 22);
+        split2.setBounds (x + 202, y + 126, 51, 24);
+        split4.setBounds (x + 257, y + 126, 51, 24);
         dragSlice.setBounds (x, y + 160, 150, 28);
         dragTake.setBounds (x + 158, y + 160, 150, 28);
     }

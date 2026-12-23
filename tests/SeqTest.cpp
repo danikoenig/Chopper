@@ -274,6 +274,33 @@ int main (int argc, char** argv)
         f.undoPattern(); check (f.getPattern (0) == before, "RE-ROLL: UNDO");
     }
 
+
+    // MONO: die zweite Slice blendet die erste aus
+    {
+        auto run = [&] (bool mono, bool a, bool b)
+        {
+            ChopperProcessor r; r.setPlayConfigDetails (0, 2, 48000.0, 480); r.prepareToPlay (48000.0, 480);
+            auto rp = [&r] (const String& id, float v) { auto* q = r.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+            rp ("mode", 1.0f); rp ("slices", 0.0f); rp ("bars", 0.0f); rp ("gate", 0.0f); rp ("cl_on", 0.0f); rp ("mono", mono ? 1.0f : 0.0f);
+            rp ("seq_on", 0.0f);
+            r.loadFile (loop);
+            juce::AudioBuffer<float> o (2, 480), all (1, 480 * 40); juce::MidiBuffer m;
+            for (int k = 0; k < 40; ++k)
+            {
+                m.clear();
+                if (k == 0 && a) m.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), 0);
+                if (k == 10 && b) m.addEvent (juce::MidiMessage::noteOn (1, 37, 1.0f), 0);
+                r.processBlock (o, m); all.copyFrom (0, k * 480, o, 0, 0, 480);
+            }
+            return all;
+        };
+        auto both = run (false, true, true), mono = run (true, true, true), onlyB = run (false, false, true);
+        float dPoly = 0, dMono = 0;
+        for (int i = 480 * 11; i < 480 * 40; ++i) { dPoly += std::abs (both.getSample (0, i) - onlyB.getSample (0, i)); dMono += std::abs (mono.getSample (0, i) - onlyB.getSample (0, i)); }
+        std::printf ("      MONO: Rest der ersten Slice %.3f statt %.3f\n", dMono, dPoly);
+        check (dPoly > 1.0f && dMono < dPoly * 0.01f, "MONO: neue Slice schneidet die alte ab");
+    }
+
     // --- Taktzahl erkennen ------------------------------------------------------
     {
         auto L = [] (double bars, double bpm, const char* n, double host = 0.0) { return LoopInfo::detect (bars * 240.0 / bpm, n, host); };
