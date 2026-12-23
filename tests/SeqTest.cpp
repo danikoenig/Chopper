@@ -209,6 +209,71 @@ int main (int argc, char** argv)
         check (d > 100.0, "ALL schickt alle Slices in Delay und Room");
     }
 
+    // --- 1.2.0: LOCK + RE-ROLL, FEEL, SPLIT, FADE --------------------------------
+    {
+        cq::Step s; s.on = true; s.lock = true; s.fade = 3; s.nudge = 1; s.pad = 7;
+        check (cq::Step::unpack (s.pack()) == s && cq::Step::unpack (s.pack()).fade == 3, "LOCK und FADE packen");
+        cq::Pattern p;
+        for (int i = 0; i < 16; ++i) { p[(size_t) i].on = i % 2 == 0; p[(size_t) i].pad = i % 16; }
+        p[4].lock = true;
+        auto r = cq::reroll (p, 16, 1234u);
+        bool rhythm = true, moved = true;
+        for (int i = 0; i < 16; ++i) { rhythm &= r[(size_t) i].on == p[(size_t) i].on; if (p[(size_t) i].on && i != 4) moved &= r[(size_t) i].pad != p[(size_t) i].pad; }
+        check (rhythm && moved && r[4] == p[4], "RE-ROLL: neue Slices, Rhythmus bleibt, gesperrter Step bleibt");
+        auto c = cq::makeChop (p, 1.0f, 0.9f, 77u); cq::keepLocked (c, p);
+        check (c[4] == p[4], "CHOP IT laesst gesperrte Steps in Ruhe");
+
+        cq::Pattern q; for (int i = 0; i < 16; ++i) { q[(size_t) i].on = true; q[(size_t) i].lenQ = 4; }
+        cq::Config cf; cf.pattern = &q; cf.rate = 4;
+        auto count = [&] (cq::Config cc) { std::vector<cq::Hit> h; h.reserve (512); cq::collect (cc, 0.0, 64.0, 1000.0, 0, 64000, h); return h; };
+        const auto all = count (cf);
+        auto c2 = cf; c2.feelChance = 0.5f; const auto half = count (c2);
+        bool first = true; { std::vector<cq::Hit> h; h.reserve (512); cq::collect (c2, 0.0, 64.0, 1000.0, 0, 64000, h); int f = 0; for (auto& x : h) if (x.step == 0) ++f; first = f == 16; }
+        check (all.size() == 256 && half.size() > 100 && half.size() < 160 && first, "FEEL CHANCE: etwa die Haelfte faellt weg, Step 1 bleibt");
+        auto c3 = cf; c3.feelNudge = 1.0f; const auto nud = count (c3);
+        int dev = 0, maxd = 0; for (auto& x : nud) { const int d = std::abs (x.offset - (int) std::lround (x.offset / 250.0) * 250); maxd = std::max (maxd, d); if (d > 5) ++dev; }
+        check (nud.size() >= 254 && nud.size() <= 258 && dev > 150 && maxd <= 63, "FEEL NUDGE: Timing wackelt, hoechstens 1/64");
+        auto c4 = cf; c4.feelPitch = 5; const auto pit = count (c4);
+        bool inRange = true; int var = 0; for (auto& x : pit) { inRange &= std::abs (x.pitch) <= 5; if (x.pitch != 0) ++var; }
+        check (inRange && var > 150, "FEEL RND PITCH: zufaellig bis +-5");
+        auto c5 = cf; c5.feelTight = 1.0f; const auto ti = count (c5);
+        check (std::abs (ti[3].life - all[3].life * 0.2) < 1.0, "FEEL TIGHT kuerzt die Slices");
+    }
+    {
+        ChopperProcessor p; p.setPlayConfigDetails (0, 2, 48000.0, 512); p.prepareToPlay (48000.0, 512);
+        setp (p, "bars", 0.0f); setp (p, "mode", 1.0f); setp (p, "slices", 1.0f); p.loadFile (loop);
+        const int n0 = (int) p.getData()->slices.size();
+        const int a = p.getData()->sliceStart (2), b = p.getData()->sliceEnd (2);
+        check (p.splitSlice (2, 4) && (int) p.getData()->slices.size() == n0 + 3, "SPLIT 4 im GRID-Modus");
+        const auto& sl = p.getData()->slices;
+        check (sl[2] == a && std::abs (sl[3] - (a + (b - a) / 4)) < 200 && std::abs (sl[5] - (a + 3 * (b - a) / 4)) < 200 && p.getData()->sliceEnd (5) == b, "SPLIT teilt gleichmaessig");
+        setp (p, "mode", 0.0f); setp (p, "sens", 0.1f); p.reslice();
+        const int t0 = (int) p.getData()->slices.size();
+        int big = 0; for (int i = 1; i < t0; ++i) if (p.getData()->sliceEnd (i) - p.getData()->sliceStart (i) > p.getData()->sliceEnd (big) - p.getData()->sliceStart (big)) big = i;
+        const int ba = p.getData()->sliceStart (big);
+        const bool okT = t0 < 16 && p.splitSlice (big, 2);
+        std::printf ("      SPLIT transient: %d -> %d slices, big %d, start %d -> %d, ok %d\n", t0, (int) p.getData()->slices.size(), big, ba, p.getData()->sliceStart (big), (int) okT);
+        check (okT && ((int) p.getData()->slices.size() == t0 + 1 && p.getData()->sliceStart (big) == ba), "SPLIT 2 im TRANSIENT-Modus");
+        while ((int) p.getData()->slices.size() < 16 && p.splitSlice (0, 2)) {}
+        check (! p.splitSlice (1, 2), "SPLIT: hoechstens 16 Slices");
+
+        // FADE: LONG klingt am Ende leiser als ohne
+        ChopperProcessor f; f.setPlayConfigDetails (0, 2, 48000.0, 512); f.prepareToPlay (48000.0, 512);
+        setp (f, "bars", 0.0f); f.loadFile (loop); f.setHostBpm (120.0); setp (f, "x_bars", 0.0f); setp (f, "gate", 0.0f);
+        f.originalPattern (0);
+        auto dry = readWav (f.exportSequence (false));
+        auto pt = f.getPattern (0); for (auto& st : pt) st.fade = 3;
+        for (int i = 0; i < 16; ++i) f.setStep (0, i, pt[(size_t) i]);
+        auto soft = readWav (f.exportSequence (false));
+        check (soft.getRMSLevel (0, 0, soft.getNumSamples()) < dry.getRMSLevel (0, 0, dry.getNumSamples()) * 0.9f, "FADE LONG macht die Slices weicher");
+        // RE-ROLL im Prozessor mit Undo
+        auto before = f.getPattern (0);
+        auto lk = before[0]; lk.lock = true; f.setStep (0, 0, lk); before = f.getPattern (0);
+        f.rerollPattern (0);
+        check (f.getPattern (0)[0] == before[0] && ! (f.getPattern (0) == before), "RE-ROLL im Plugin");
+        f.undoPattern(); check (f.getPattern (0) == before, "RE-ROLL: UNDO");
+    }
+
     // --- Taktzahl erkennen ------------------------------------------------------
     {
         auto L = [] (double bars, double bpm, const char* n, double host = 0.0) { return LoopInfo::detect (bars * 240.0 / bpm, n, host); };
@@ -300,6 +365,9 @@ int main (int argc, char** argv)
                 for (int i : { 3, 6, 11, 14 }) p.setStepOn (1, i, false);
                 for (auto [i, o] : { std::pair<int, int> { 2, 1 }, { 7, -1 }, { 10, 2 } }) { auto s = p.getStep (1, i); s.pitch = 12 * o; p.setStep (1, i, s); }
                 { auto s3 = p.getStep (1, 4); s3.nudge = 2; p.setStep (1, 4, s3); }
+                for (int i : { 0, 8 }) { auto s4 = p.getStep (1, i); s4.lock = true; p.setStep (1, i, s4); }
+                for (auto [i, fd] : { std::pair<int, int> { 5, 1 }, { 9, 3 }, { 12, 2 } }) { auto s5 = p.getStep (1, i); s5.fade = fd; p.setStep (1, i, s5); }
+                setp (p, "feel_nudge", 0.3f); setp (p, "feel_chance", 0.85f);
                 setp (p, "rm_all", 0.25f);
                 setp (p, "c3_dly", 0.5f); setp (p, "c5_rm", 0.4f); setp (p, "c8_color", -0.4f); setp (p, "c10_vol", -9.0f); setp (p, "c13_vol", -5.0f); setp (p, "theme", 0.0f);
             }

@@ -149,13 +149,15 @@ public:
     float glow = 0.0f;
     int lastHits = 0;
     std::unique_ptr<ParamKnob> color, dly, rm, gain, pitch, vol;
-    static constexpr int sliceH = 44, onY = 50, octY = 74, offY = 98, knobY = 124, knobH = 46;
+    static constexpr int sliceH = 44, onY = 50, octY = 74, offY = 98, fadeY = 122, knobY = 148, knobH = 46;
 private:
     void showMenu();
     juce::Rectangle<int> sliceR() const { return { 4, 4, getWidth() - 8, sliceH - 4 }; }
     juce::Rectangle<int> onR() const    { return { 4, onY, getWidth() - 8, 20 }; }
     juce::Rectangle<int> octR() const   { return { 4, octY, getWidth() - 8, 20 }; }
     juce::Rectangle<int> offR() const   { return { 4, offY, getWidth() - 8, 20 }; }
+    juce::Rectangle<int> fadeR() const  { return { 4, fadeY, getWidth() - 32, 20 }; }
+    juce::Rectangle<int> lockR() const  { return { getWidth() - 26, fadeY, 22, 20 }; }
     ChopperEditor& ed;
     int index, startPad = 0;
     bool hover = false, dragging = false, moved = false;
@@ -204,7 +206,7 @@ public:
     void openFileChooser();
     void refreshAll();
 
-    static constexpr int W = 1640, H = 900, browserW = 300;
+    static constexpr int W = 1640, H = 940, browserW = 300;
 
 private:
     struct Content : juce::Component
@@ -268,6 +270,8 @@ private:
     void showPatternMenu (int p);
     KickView kickView { *this };
     juce::TextButton shiftL { "<" }, shiftR { ">" };
+    juce::TextButton rerollBtn { "RE-ROLL" }, unlockBtn { "UNLOCK ALL" }, split2 { "SPLIT 2" }, split4 { "SPLIT 4" };
+    std::unique_ptr<ParamKnob> feelChance, feelNudge, feelPitch, feelTight;
     juce::TextButton playBtn { "PLAY" }, origBtn { "ORIGINAL" }, chopBtn { "CHOP IT" }, patUndoBtn { "UNDO" };
     struct PatButton : juce::TextButton
     {

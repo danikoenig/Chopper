@@ -120,6 +120,15 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
     l.add (std::make_unique<AudioParameterFloat> (pid ("chop_dens"), "Chop Density", NormalisableRange<float> (0.0f, 1.0f), 0.5f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    // 1.2.0: FEEL
+    l.add (std::make_unique<AudioParameterFloat> (pid ("feel_chance"), "Feel Chance", NormalisableRange<float> (0.0f, 1.0f), 1.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("feel_nudge"), "Feel Nudge", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterInt> (pid ("feel_pitch"), "Feel Random Pitch", 0, 12, 0,
+                                                AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return v == 0 ? String ("OFF") : "+-" + String (v) + " st"; })));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("feel_tight"), "Feel Tight", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
     l.add (std::make_unique<AudioParameterChoice> (pid ("x_bars"), "Export Bars", StringArray { "1", "2", "4", "8" }, 2));
     l.add (std::make_unique<AudioParameterFloat> (pid ("bpm"), "Tempo (without DAW)", NormalisableRange<float> (60.0f, 200.0f, 0.1f), 120.0f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1); })));
@@ -165,6 +174,7 @@ ChopperProcessor::ChopperProcessor()
     pMode = P ("mode"); pSens = P ("sens"); pBars = P ("bars"); pSlices = P ("slices"); pSnap = P ("snap");
 
     pSeqOn = P ("seq_on"); pSeqTrig = P ("seq_trig"); pSeqPat = P ("seq_pat"); pSwing = P ("swing"); pOrder = P ("order");
+    pFeelChance = P ("feel_chance"); pFeelNudge = P ("feel_nudge"); pFeelPitch = P ("feel_pitch"); pFeelTight = P ("feel_tight");
     pChopAmt = P ("chop_amt"); pChopDens = P ("chop_dens"); pXBars = P ("x_bars"); pBpm = P ("bpm");
     pKickOn = P ("k_on"); pKickPat = P ("k_pat"); pKickTune = P ("k_tune"); pKickDecay = P ("k_decay"); pKickPunch = P ("k_punch");
     pKickClick = P ("k_click"); pKickGhost = P ("k_ghost"); pKickFill = P ("k_fill"); pKickLvl = P ("k_lvl");
@@ -746,7 +756,56 @@ void ChopperProcessor::chopPattern (int pat)
     pushPatternUndo();
     patFresh = false;
     chopSeed = cq::hash32 ((int64) chopSeed, 5u) | 1u;
-    storePattern (pat, cq::makeChop (loopAsPattern(), pChopAmt->load(), pChopDens->load(), chopSeed));
+    auto p = cq::makeChop (loopAsPattern(), pChopAmt->load(), pChopDens->load(), chopSeed);
+    cq::keepLocked (p, getPattern (pat));
+    storePattern (pat, p);
+}
+
+void ChopperProcessor::rerollPattern (int pat)
+{
+    auto d = getData();
+    if (d == nullptr) return;
+    int n = 0;
+    for (int i = 0; i < numPads; ++i) if (d->sliceFor (i) >= 0) n = i + 1;
+    pushPatternUndo();
+    patFresh = false;
+    chopSeed = cq::hash32 ((int64) chopSeed, 9u) | 1u;
+    storePattern (pat, cq::reroll (getPattern (pat), n, chopSeed));
+}
+
+void ChopperProcessor::setAllLocked (int pat, bool lock)
+{
+    pushPatternUndo();
+    auto p = getPattern (pat);
+    for (auto& st : p) st.lock = lock;
+    storePattern (pat, p);
+}
+
+bool ChopperProcessor::splitSlice (int slice, int parts)
+{
+    auto cur = getData();
+    if (cur == nullptr || cur->audio == nullptr || ! isPositiveAndBelow (slice, (int) cur->slices.size()) || parts < 2) return false;
+    const int a = cur->sliceStart (slice), b = cur->sliceEnd (slice);
+    const int minLen = (int) (cur->sampleRate * 0.015);
+    if (b - a < parts * minLen) return false;
+    if ((int) cur->slices.size() + parts - 1 > Slicer::maxSlices) return false;
+    std::vector<int> add;
+    for (int k = 1; k < parts; ++k)
+        add.push_back (jlimit (a + minLen / 2, b - minLen / 2, snapZc (*cur, a + (int) ((int64) (b - a) * k / parts))));
+    if (! isTransientMode())
+    {
+        auto m = cur->slices;
+        m.insert (m.end(), add.begin(), add.end());
+        setSlices (m, true);
+        return true;
+    }
+    auto d = std::make_shared<SampleData> (*cur);
+    // alle bestehenden Marker fest machen, damit die Teilung keinen anderen verdraengt
+    for (int q : d->slices)
+        if (q >= 64 && ! d->isLocked (q)) d->locked.push_back (q);
+    d->locked.insert (d->locked.end(), add.begin(), add.end());
+    rebuild (d, true);
+    return true;
 }
 
 void ChopperProcessor::shiftPattern (int pat, int dir)
@@ -799,6 +858,10 @@ cq::Config ChopperProcessor::seqConfig (int pat, cq::Pattern& buffer) const
     c.kickPat = roundToInt (pKickPat->load());
     c.ghost = pKickGhost->load();
     c.fillBars = roundToInt (pKickFill->load()) * 4;
+    c.feelChance = pFeelChance->load();
+    c.feelNudge = pFeelNudge->load();
+    c.feelPitch = roundToInt (pFeelPitch->load());
+    c.feelTight = pFeelTight->load();
     return c;
 }
 
@@ -1070,6 +1133,7 @@ ChopperProcessor::Voice* ChopperProcessor::startVoice (int chan, int slice, floa
     v.fade = 1.0f; v.fadeStep = 0.0f;
     v.age = 0;
     v.life = -1.0; v.pitch = 0.0f;
+    v.fadeMode = 0; v.total = -1.0;
     padHits[(size_t) chan].fetch_add (1);
     return &v;
 }
@@ -1118,6 +1182,19 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
 
             // Fades an Anfang und Ende der Slice
             float g = v.gain * jmin (1.0f, (float) v.age / fadeInLen) * jmin (1.0f, (float) (v.end - v.pos) / fadeOutLen);
+            if (v.fadeMode > 0)
+            {
+                // FADE: weich ein, lang aus, bezogen auf die Laenge, die wirklich klingt
+                if (v.total < 0.0)
+                {
+                    v.total = (double) (v.end - v.start) / jmax (0.01, v.step);
+                    if (v.life >= 0.0) v.total = jmin (v.total, v.life + (double) v.age);
+                }
+                static const float inMs[4] = { 0.0f, 3.0f, 8.0f, 20.0f }, outFr[4] = { 0.0f, 0.15f, 0.35f, 0.7f };
+                const float fi = (float) sr * 0.001f * inMs[v.fadeMode];
+                const float fo = (float) v.total * outFr[v.fadeMode];
+                g *= jmin (1.0f, (float) v.age / fi) * jlimit (0.0f, 1.0f, ((float) v.total - (float) v.age) / jmax (1.0f, fo));
+            }
             if (bounceOn || v.dir < 0) g *= jmin (1.0f, (float) (v.pos - v.start) / fadeOutLen);   // weicher Wendepunkt am Anfang
             // Transient Designer: Attack und Sustain als Huellkurve ab dem Anschlag
             const float t = (float) v.age * invSr;
@@ -1324,7 +1401,14 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             if (auto* v = startVoice (h.step, slice, vel, *d))
             {
                 v->pitch = (float) h.pitch;
+                v->fadeMode = h.fade;
                 if (pGate->load() > 0.5f) v->life = h.life;   // GATE aus: Slice spielt ganz aus
+                else if (const float tt = pFeelTight->load(); tt > 0.0f)
+                {
+                    // TIGHT kuerzt auch ohne GATE
+                    const double ratio = d->sampleRate / sr * std::exp2 ((double) (cp[(size_t) h.step].pitch->load() + h.pitch) / 12.0);
+                    v->life = (double) (v->end - v->start) / jmax (0.01, ratio) * (1.0 - 0.8 * tt);
+                }
                 if (h.rev) { v->dir = -1; v->pos = (double) jmax (v->start, jmin (v->end, d->length()) - 2); }
             }
         }

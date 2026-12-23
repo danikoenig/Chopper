@@ -26,13 +26,16 @@ struct Step
     int ratchet = 1;    // 1..4
     int lenQ = 4;       // Laenge in Viertel-Steps, 1..64
     int nudge = 0;      // OFFSET: spaeter um 0..3 Sechzehntel
+    bool lock = false;  // LOCK: RE-ROLL und CHOP IT lassen den Step in Ruhe
+    int fade = 0;       // FADE: 0 aus, 1 SOFT, 2 MED, 3 LONG
 
     bool operator== (const Step& o) const { return pack() == o.pack(); }
     std::uint64_t pack() const
     {
         return (std::uint64_t) (on ? 1 : 0) | (std::uint64_t) (rev ? 1 : 0) << 1 | (std::uint64_t) (pad & 15) << 2
              | (std::uint64_t) (pitch + 32) << 6 | (std::uint64_t) vel << 12 | (std::uint64_t) chance << 19
-             | (std::uint64_t) ratchet << 26 | (std::uint64_t) lenQ << 29 | (std::uint64_t) (nudge & 3) << 36;
+             | (std::uint64_t) ratchet << 26 | (std::uint64_t) lenQ << 29 | (std::uint64_t) (nudge & 3) << 36
+             | (std::uint64_t) (lock ? 1 : 0) << 38 | (std::uint64_t) (fade & 3) << 39;
     }
     static Step unpack (std::uint64_t v)
     {
@@ -44,6 +47,8 @@ struct Step
         s.ratchet = std::clamp ((int) (v >> 26 & 7), 1, 4);
         s.lenQ = std::clamp ((int) (v >> 29 & 127), 1, 64);
         s.nudge = (int) (v >> 36 & 3);
+        s.lock = (v >> 38 & 1) != 0;
+        s.fade = (int) (v >> 39 & 3);
         return s;
     }
 };
@@ -152,6 +157,32 @@ inline Pattern makeChop (const Pattern& orig, float amount, float density, std::
     return p;
 }
 
+// gesperrte Steps aus dem alten Pattern zurueckholen
+inline void keepLocked (Pattern& p, const Pattern& old)
+{
+    bool any = false;
+    for (int i = 0; i < kSteps; ++i)
+        if (old[(size_t) i].lock) { p[(size_t) i] = old[(size_t) i]; any = true; }
+    if (any) legatoLengths (p);
+}
+
+// RE-ROLL: jeder offene aktive Step bekommt eine andere Slice, Rhythmus und alles andere bleibt
+inline Pattern reroll (const Pattern& old, int numSlices, std::uint32_t seed)
+{
+    Pattern p = old;
+    if (numSlices < 2) return p;
+    Rng r (seed);
+    for (int i = 0; i < kSteps; ++i)
+    {
+        auto& s = p[(size_t) i];
+        if (s.lock || ! s.on) continue;
+        int n = r.i (numSlices - 1);
+        if (n >= s.pad) ++n;          // nie dieselbe Slice wie vorher
+        s.pad = std::clamp (n, 0, 15);
+    }
+    return p;
+}
+
 //==============================================================================
 // Kick-Muster, 16tel, Ziffer = Lautstaerke
 constexpr int kKickPatterns = 6;
@@ -190,6 +221,11 @@ struct Config
     float swing = 0.5f;       // 0.5 gerade .. 0.75
     int kickPat = 0, fillBars = 0;
     float ghost = 0.0f;
+    // FEEL: wirkt auf alle Steps beim Abspielen
+    float feelChance = 1.0f;  // 1 = alles wie programmiert
+    float feelNudge = 0.0f;   // 0..1, zufaellig bis +-1/64 Note
+    int feelPitch = 0;        // 0..12 Halbtoene zufaellig
+    float feelTight = 0.0f;   // 0..1 kuerzt die Slices
 };
 
 struct Hit
@@ -201,6 +237,7 @@ struct Hit
     float vel = 1.0f;
     int pitch = 0;
     double life = 0.0;        // Laenge in Samples (bzw. Ticks)
+    int fade = 0;             // FADE des Steps
 };
 
 inline std::int64_t floorMod (std::int64_t a, std::int64_t m) { const auto r = a % m; return r < 0 ? r + m : r; }
@@ -238,15 +275,21 @@ inline void collect (const Config& c, double b0, double b1, double spb, int base
             const int idx = stepIndex (k, c.len, c.order);
             const auto& s = (*c.pattern)[(size_t) idx];
             if (! s.on || (s.chance < 100 && (int) (hash32 (k, 23u) % 100u) >= s.chance)) continue;
-            const double t0 = (double) k * rb + ((k & 1) ? (double) sw * rb : 0.0) + s.nudge * 0.25, sub = rb / s.ratchet;
+            // FEEL CHANCE: der erste Step des Patterns bleibt immer
+            if (c.feelChance < 0.999f && idx != 0 && (float) (hash32 (k, 29u) % 1000u) >= c.feelChance * 1000.0f) continue;
+            double hum = 0.0;
+            if (c.feelNudge > 0.0f) hum = ((double) (hash32 (k, 31u) % 2001u) / 1000.0 - 1.0) * c.feelNudge * 0.0625;
+            int rp = 0;
+            if (c.feelPitch > 0) rp = (int) (hash32 (k, 41u) % (std::uint32_t) (2 * c.feelPitch + 1)) - c.feelPitch;
+            const double t0 = (double) k * rb + ((k & 1) ? (double) sw * rb : 0.0) + s.nudge * 0.25 + hum, sub = rb / s.ratchet;
             for (int j = 0; j < s.ratchet; ++j)
             {
                 const double t = t0 + j * sub;
                 if (t < b0 - eps || t >= b1 - eps) continue;
                 Hit h;
-                h.pad = s.pad; h.step = idx; h.rev = s.rev; h.pitch = s.pitch;
+                h.pad = s.pad; h.step = idx; h.rev = s.rev; h.pitch = s.pitch + rp; h.fade = s.fade;
                 h.vel = (float) s.vel / 127.0f * (1.0f - 0.1f * (float) j);
-                h.life = (s.ratchet > 1 ? std::min (s.lenQ * 0.25 * rb, sub) : s.lenQ * 0.25 * rb) * spb;
+                h.life = (s.ratchet > 1 ? std::min (s.lenQ * 0.25 * rb, sub) : s.lenQ * 0.25 * rb) * spb * (1.0 - 0.8 * c.feelTight);
                 push (h, t);
             }
         }

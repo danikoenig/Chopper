@@ -173,6 +173,9 @@ public:
     void chopPattern (int pat);                 // CHOP IT
     void clearPattern (int pat);
     void shiftPattern (int pat, int dir);       // SHIFT < >
+    void rerollPattern (int pat);               // RE-ROLL: offene Steps bekommen andere Slices
+    void setAllLocked (int pat, bool lock);
+    bool splitSlice (int slice, int parts);     // SPLIT: Slice in 2 oder 4 Teile
     void copyPattern (int from, int to);
     void setPlay (bool b) { uiPlay.store (b); }
     bool isPlayOn() const { return uiPlay.load(); }
@@ -249,6 +252,8 @@ private:
         int age = 0;
         double life = -1.0;   // Restlaenge in Samples (Sequencer), < 0 = unbegrenzt
         float pitch = 0.0f;   // Halbtoene aus dem Step
+        int fadeMode = 0;     // FADE des Steps
+        double total = -1.0;  // klingende Laenge in Samples (fuer FADE)
     };
     Voice* startVoice (int chan, int slice, float velocity, const SampleData& d);
     void renderVoices (const SampleData& d, int offset, int n);
@@ -337,7 +342,7 @@ private:
     std::atomic<float> *pTrOn, *pTrAtt, *pTrSus, *pDlTime, *pDlFb, *pDlTone, *pDlRet, *pDlPp,
                        *pDlAll = nullptr, *pRmAll = nullptr, *pRmSize, *pRmDecay, *pRmTone, *pRmRet, *pClOn, *pClHard, *pClDrive, *pClMix, *pOut, *pVel, *pGate, *pBounce,
                        *pMode, *pSens, *pBars, *pSlices, *pSnap,
-                       *pSeqOn, *pSeqTrig, *pSeqPat, *pSwing, *pOrder, *pChopAmt, *pChopDens, *pXBars, *pBpm,
+                       *pSeqOn, *pSeqTrig, *pSeqPat, *pSwing, *pOrder, *pChopAmt, *pChopDens, *pFeelChance, *pFeelNudge, *pFeelPitch, *pFeelTight, *pXBars, *pBpm,
                        *pKickOn, *pKickPat, *pKickTune, *pKickDecay, *pKickPunch, *pKickClick, *pKickGhost, *pKickFill, *pKickLvl;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChopperProcessor)

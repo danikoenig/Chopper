@@ -9,7 +9,7 @@ namespace
     const Rectangle<int> headerR  { 14, 14, 1612, 44 };
     const Rectangle<int> displayR { 14, 78, 870, 200 };
     const Rectangle<int> sliceR   { 900, 78, 336, 200 };
-    const Rectangle<int> seqR     { 14, 298, 1222, 588 };
+    const Rectangle<int> seqR     { 14, 298, 1222, 628 };
     const Rectangle<int> waveR    { 36, 120, 826, 142 };
     constexpr int fxX = 1252, fxW = 374, fxH = 134;
     // 0 Kick, 1 Transient, 2 Clipper (nebeneinander), 3 Delay, 4 Room, 5 Output
@@ -23,10 +23,10 @@ namespace
             case 1:  return { fxX, y0 + dy, fxW, fxH };            // DELAY
             case 2:  return { fxX, y0 + 2 * dy, fxW, fxH };        // ROOM
             case 3:  return { fxX + 194, y0, 180, fxH };           // CLIPPER
-            default: return { fxX, y0 + 3 * dy, fxW, fxH };        // OUTPUT
+            default: return { fxX, y0 + 3 * dy, fxW, fxH + 40 };   // OUTPUT
         }
     }
-    constexpr int stripX0 = 80, stripStep = 72, stripY = 392, stripH = 484;
+    constexpr int stripX0 = 80, stripStep = 72, stripY = 428, stripH = 488;
 }
 
 //==============================================================================
@@ -291,6 +291,27 @@ void StepStrip::paint (Graphics& g)
     else       button (onR(), "MUTE", T.textDim, false, 10.0f);
     const int oct = st.pitch / 12;
     button (offR(), st.nudge == 0 ? String ("OFFSET") : "+" + String (st.nudge) + "/16", T.blue, st.nudge != 0, 10.0f);
+    static const char* fadeNames[] = { "FADE", "SOFT", "MED", "LONG" };
+    button (fadeR(), fadeNames[st.fade & 3], T.blue, st.fade != 0, 9.5f);
+    {
+        // Schloss: zu = RE-ROLL und CHOP IT lassen den Step in Ruhe
+        auto r = lockR().toFloat().reduced (0.5f);
+        g.setColour (st.lock ? T.acc.withMultipliedAlpha (dim) : T.inset);
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour ((st.lock ? T.acc : T.textDim.withAlpha (0.45f)).withMultipliedAlpha (dim));
+        g.drawRoundedRectangle (r, 3.0f, 1.0f);
+        const auto c = r.getCentre();
+        const Colour ic = (st.lock ? T.inset : T.textDim).withMultipliedAlpha (dim);
+        g.setColour (ic);
+        g.fillRoundedRectangle (c.x - 5.0f, c.y - 1.0f, 10.0f, 7.0f, 1.5f);
+        Path sh;
+        const float lift = st.lock ? 0.0f : 2.5f;
+        sh.addCentredArc (c.x, c.y - 2.5f - lift, 3.2f, 3.4f, 0.0f, -MathConstants<float>::halfPi, st.lock ? MathConstants<float>::halfPi : 0.0f, true);
+        if (! st.lock) sh.lineTo (c.x + 3.2f, c.y - 2.5f);
+        g.strokePath (sh, PathStrokeType (1.5f));
+        if (! st.lock) g.drawLine (c.x - 3.2f, c.y - 1.0f, c.x - 3.2f, c.y - 2.5f - lift, 1.5f);
+        else g.drawLine (c.x - 3.2f, c.y - 1.0f, c.x - 3.2f, c.y - 2.5f, 1.5f);
+    }
     button (octR(), oct == 0 ? String ("OCT") : (oct > 0 ? "+" : "") + String (oct) + " OCT", T.blue, oct != 0, 10.0f);
 }
 
@@ -318,6 +339,19 @@ void StepStrip::mouseDown (const MouseEvent& e)
         // jeder Klick ein Sechzehntel spaeter: 0, +1, +2, +3. Mit Shift zurueck
         p.pushPatternUndo();
         st.nudge = (st.nudge + (e.mods.isShiftDown() ? 3 : 1)) % 4;
+        p.setStep (pat, index, st);
+    }
+    else if (fadeR().contains (e.getPosition()))
+    {
+        // FADE: aus, SOFT, MED, LONG. Mit Shift zurueck
+        p.pushPatternUndo();
+        st.fade = (st.fade + (e.mods.isShiftDown() ? 3 : 1)) % 4;
+        p.setStep (pat, index, st);
+    }
+    else if (lockR().contains (e.getPosition()))
+    {
+        p.pushPatternUndo();
+        st.lock = ! st.lock;
         p.setStep (pat, index, st);
     }
     else if (octR().contains (e.getPosition()))
@@ -899,6 +933,10 @@ void WaveView::showViewMenu (float x)
     menu.addSectionHeader ("DISPLAY");
     menu.addItem (1, "Zoom in here");
     menu.addItem (2, "Show whole loop", zoomed());
+    menu.addSeparator();
+    menu.addSectionHeader ("SLICE");
+    menu.addItem (6, "Split this slice in 2", data != nullptr);
+    menu.addItem (7, "Split this slice in 4", data != nullptr);
     if (tr)
     {
         menu.addSeparator();
@@ -916,6 +954,11 @@ void WaveView::showViewMenu (float x)
         else if (r == 3) safe->ed.proc.unlockAllMarkers();
         else if (r == 4) safe->ed.proc.resetMarkers();
         else if (r == 5) safe->ed.proc.lockAllMarkers();
+        else if (r == 6 || r == 7)
+        {
+            const int sl = safe->sliceAt (safe->xToSample (x));
+            if (! safe->ed.proc.splitSlice (sl, r == 6 ? 2 : 4)) safe->ed.readout ("SPLIT", "not possible (max. 16 slices)");
+        }
         safe->ed.refreshAll();
     });
 }
@@ -1016,6 +1059,31 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     shiftR.setTooltip ("Shift the whole pattern one step later");
     content.addAndMakeVisible (shiftL);
     content.addAndMakeVisible (shiftR);
+    rerollBtn.onClick = [this] { proc.rerollPattern (proc.currentPattern()); };
+    rerollBtn.setTooltip ("New slices for every step that is not locked. Rhythm, mixer and settings stay");
+    rerollBtn.getProperties().set ("on", true);
+    unlockBtn.onClick = [this]
+    {
+        auto p = proc.getPattern (proc.currentPattern());
+        bool any = false;
+        for (auto& st : p) any = any || st.lock;
+        proc.setAllLocked (proc.currentPattern(), ! any);
+    };
+    unlockBtn.setTooltip ("Unlock all steps (or lock all when none is locked)");
+    content.addAndMakeVisible (rerollBtn);
+    content.addAndMakeVisible (unlockBtn);
+    auto doSplit = [this] (int parts)
+    {
+        if (! proc.splitSlice (selectedSlice(), parts))
+            readout ("SPLIT", "not possible (max. 16 slices)");
+        refreshAll();
+    };
+    split2.onClick = [doSplit] { doSplit (2); };
+    split4.onClick = [doSplit] { doSplit (4); };
+    split2.setTooltip ("Cut the selected slice into 2 equal parts");
+    split4.setTooltip ("Cut the selected slice into 4 equal parts");
+    content.addAndMakeVisible (split2);
+    content.addAndMakeVisible (split4);
     origBtn.onClick = [this] { proc.originalPattern (proc.currentPattern()); };
     origBtn.setTooltip ("The loop in its own order, as a starting point");
     chopBtn.onClick = [this] { proc.chopPattern (proc.currentPattern()); };
@@ -1033,6 +1101,14 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     sideKnob (densKnob, "chop_dens", "DENSITY");
     sideKnob (swingKnob, "swing", "SWING");
     sideKnob (tempoKnob, "bpm", "TEMPO");
+    sideKnob (feelChance, "feel_chance", "CHANCE");
+    sideKnob (feelNudge, "feel_nudge", "NUDGE");
+    sideKnob (feelPitch, "feel_pitch", "RND PITCH");
+    sideKnob (feelTight, "feel_tight", "TIGHT");
+    feelChance->slider.setTooltip ("Lower: more steps drop out at random (the first step always plays)");
+    feelNudge->slider.setTooltip ("Moves every hit a little early or late, at random");
+    feelPitch->slider.setTooltip ("Every hit gets a random pitch up to this many semitones");
+    feelTight->slider.setTooltip ("Shortens all slices");
     orderPop.bind (P ("order"), orderNames(), &lnf);
     xBarsPop.bind (P ("x_bars"), { "1 BAR", "2 BARS", "4 BARS", "8 BARS" }, &lnf);
     for (int i = 1; i <= cq::kSteps; ++i) lenBox.addItem (String (i), i);
@@ -1121,6 +1197,8 @@ void ChopperEditor::layout()
         slicesSeg->setBounds (x + 170, y + 90, 138, 26);
         gateLed->setBounds (x, y + 128, 66, 22);
         bounceLed->setBounds (x + 78, y + 128, 80, 22);
+        split2.setBounds (x + 172, y + 126, 66, 24);
+        split4.setBounds (x + 242, y + 126, 66, 24);
         dragSlice.setBounds (x, y + 160, 150, 28);
         dragTake.setBounds (x + 158, y + 160, 150, 28);
     }
@@ -1178,6 +1256,13 @@ void ChopperEditor::layout()
         shiftL.setBounds (x + 104 + 58, y2 + 1, 30, 24);
         shiftR.setBounds (x + 104 + 92, y2 + 1, 30, 24);
         xBarsPop.setBounds (seqR.getRight() - 14 - 92, y2 + 2, 92, 22);
+        const int y3 = seqR.getY() + 88;
+        x = seqR.getX() + 14 + 38;
+        for (auto* k : { feelChance.get(), feelNudge.get(), feelPitch.get(), feelTight.get() })
+        { k->setBounds (x, y3 - 5, 104, 36); x += 112; }
+        x += 20;
+        rerollBtn.setBounds (x, y3, 104, sh); x += 110;
+        unlockBtn.setBounds (x, y3, 104, sh);
     }
     for (int i = 0; i < strips.size(); ++i)
         strips[i]->setBounds (stripX0 + i * stripStep, stripY, stripStep - 4, stripH);
@@ -1710,6 +1795,7 @@ void ChopperEditor::paintContent (Graphics& g)
         g.setColour (T.textDim);
         g.setFont (lnf.F (9.5f));
         auto lab = [&] (const char* t, const Component& c, int w) { g.drawText (t, c.getX() - w - 6, c.getY(), w, c.getHeight(), Justification::centredRight, false); };
+        lab ("FEEL", *feelChance, 32);
         lab ("RATE", ratePop, 32); lab ("SHIFT", shiftL, 40); lab ("STEPS", lenBox, 44); lab ("ORDER", orderPop, 44); lab ("DRAG LENGTH", xBarsPop, 90);
         const int x = seqR.getX() + 14;
         auto row = [&] (const char* t, int y, int h) { g.drawText (t, x, stripY + y, 50, h, Justification::centredLeft, false); };
@@ -1717,6 +1803,7 @@ void ChopperEditor::paintContent (Graphics& g)
         row ("ON", StepStrip::onY, 20);
         row ("OCTAVE", StepStrip::octY, 20);
         row ("OFFSET", StepStrip::offY, 20);
+        row ("FADE/LOCK", StepStrip::fadeY, 20);
         const char* kn[] = { "COLOR", "DELAY", "ROOM", "GAIN", "PITCH" };
         for (int i = 0; i < 5; ++i) row (kn[i], StepStrip::knobY + i * StepStrip::knobH, 42);
         row ("VOLUME", StepStrip::knobY + 5 * StepStrip::knobH + 4, stripH - StepStrip::knobY - 5 * StepStrip::knobH - 10);

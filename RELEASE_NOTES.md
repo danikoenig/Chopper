@@ -1,6 +1,13 @@
 Free loop chopper with step sequencer for macOS (Apple Silicon), VST3, Audio Unit, CLAP and Standalone. By Dani Koenig.
 CHOP and Grinder in one: drop in a loop, 16 steps play its slices in a new order, a kick gives you the pulse.
 
+### v1.2.0
+- **LOCK + RE-ROLL**: lock the steps you like, RE-ROLL gives every other step a new slice. Rhythm and mixer stay. CHOP IT also leaves locked steps alone
+- **FEEL**: CHANCE, NUDGE, RND PITCH and TIGHT change how the pattern plays, for all steps at once
+- **FADE** per step: SOFT, MED or LONG for softer slices
+- **SPLIT 2 / SPLIT 4**: cuts the selected slice into equal parts
+- The window is a little taller to make room for the new row
+
 ### v1.1.0
 - **OFFSET** in every channel strip: plays the step 1 to 3 sixteenths later, so a hi-hat lands on the off-beat or a clap on the two. Also in DRAG LOOP and DRAG MIDI
 - **SHIFT < >**: moves the whole pattern one step earlier or later
