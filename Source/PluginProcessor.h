@@ -253,7 +253,8 @@ private:
         float pitch = 0.0f;   // Halbtoene aus dem Step
         int fadeMode = 0;     // (1.x) FADE
         double total = -1.0;
-        float attLen = 0.0f, decLen = 0.0f;   // ATTACK und DECAY des Pads in Samples, decLen 0 = ganze Slice
+        float attLen = 0.0f, decLen = 0.0f;
+        float cutHz = 0.0f, s1L = 0.0f, s2L = 0.0f, s1R = 0.0f, s2R = 0.0f;   // FILTER des Schlags   // ATTACK und DECAY des Pads in Samples, decLen 0 = ganze Slice
     };
     Voice* startVoice (int chan, int slice, float velocity, const SampleData& d);
     void renderVoices (const SampleData& d, int offset, int n);
@@ -338,7 +339,7 @@ private:
 
     struct ChanParams { std::atomic<float>* color; std::atomic<float>* dly; std::atomic<float>* rm;
                         std::atomic<float>* gain; std::atomic<float>* vol; std::atomic<float>* grp; std::atomic<float>* pitch;
-                        std::atomic<float>* pan; std::atomic<float>* att; std::atomic<float>* dec; std::atomic<float>* rev; };
+                        std::atomic<float>* pan; std::atomic<float>* att; std::atomic<float>* dec; std::atomic<float>* rev; std::atomic<float>* res; };
     std::array<ChanParams, ChopperIds::numPads> cp {};
     std::atomic<float> *pTrOn, *pTrAtt, *pTrSus, *pDlTime, *pDlFb, *pDlTone, *pDlRet, *pDlPp,
                        *pDlAll = nullptr, *pRmAll = nullptr, *pRmSize, *pRmDecay, *pRmTone, *pRmRet, *pClOn, *pClHard, *pClDrive, *pClMix, *pOut, *pVel, *pGate, *pBounce, *pMono = nullptr,

@@ -163,7 +163,7 @@ class StepGrid : public juce::Component
 {
 public:
     explicit StepGrid (ChopperEditor& e) : ed (e) {}
-    enum Mode { kSteps = 0, kVelocity, kChance, kRatchet };
+    enum Mode { kSteps = 0, kVelocity, kGate, kChance, kRatchet, kFilter, kPitch };
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -178,6 +178,15 @@ private:
     int rowAt (float y) const { return juce::jlimit (0, 15, (int) (y / rowH())); }
     int stepAt (float x) const;
     juce::Rectangle<float> diceRect (int pad) const;
+    // Spalten-Editor (wie beim OXI ONE): eine Spalte pro Step, unten wenig, oben viel
+    void paintLane (juce::Graphics&);
+    void laneSet (int step, float y, bool add);
+    float laneValue (const cq::Cell& c) const;
+    juce::String laneText (const cq::Cell& c) const;
+    float valueAtY (float y) const { return juce::jlimit (0.0f, 1.0f, 1.0f - (y - 4.0f) / ((float) getHeight() - 8.0f)); }
+    int lastLaneStep = -1;
+    float lastLaneY = 0.0f;
+    bool laneAdding = false;
     ChopperEditor& ed;
     int dragPad = -1, dragStep = -1, startVal = 0, hoverRow = -1;
     bool paintOn = false, painting = false, editing = false;
@@ -217,6 +226,7 @@ public:
     int selectedSlice() const;
     void openFileChooser();
     void refreshAll();
+    void showGridMode (int m) { setGridMode (m); }
 
     static constexpr int W = 1640, H = 990, browserW = 300;
 
@@ -257,7 +267,7 @@ private:
 
     // Pads und Pad-Panel
     PadGrid pads { *this };
-    std::unique_ptr<ParamKnob> pPitch, pLevel, pPan, pFilter, pAttack, pDecay, pDelay, pRoom;
+    std::unique_ptr<ParamKnob> pPitch, pLevel, pPan, pFilter, pRes, pAttack, pDecay, pDelay, pRoom;
     juce::TextButton revBtn { "REVERSE" };
     ChoicePop chokePop;
     std::unique_ptr<juce::ParameterAttachment> revAtt;

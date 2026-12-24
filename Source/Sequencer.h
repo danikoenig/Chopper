@@ -22,12 +22,16 @@ struct Cell
     int vel = 100;      // 1..127
     int chance = 100;   // 0..100 %
     int ratchet = 1;    // 1..4
+    int gate = 0;       // 0 = FULL (Slice spielt aus), 1..15 = Laenge in Achteln eines Steps
+    int cut = 0;        // FILTER: 0 = offen, 1..31 = Tiefpass immer tiefer
+    int pitch = 0;      // PITCH: Halbtoene -24..24
 
     bool operator== (const Cell& o) const { return pack() == o.pack(); }
     std::uint32_t pack() const
     {
         return (std::uint32_t) (on ? 1 : 0) | (std::uint32_t) (vel & 127) << 1 | (std::uint32_t) (chance & 127) << 8
-             | (std::uint32_t) ((ratchet - 1) & 3) << 15;
+             | (std::uint32_t) ((ratchet - 1) & 3) << 15 | (std::uint32_t) (gate & 15) << 17
+             | (std::uint32_t) (cut & 31) << 21 | (std::uint32_t) (pitch & 63) << 26;
     }
     static Cell unpack (std::uint32_t v)
     {
@@ -36,6 +40,10 @@ struct Cell
         c.vel = std::clamp ((int) (v >> 1 & 127), 1, 127);
         c.chance = std::clamp ((int) (v >> 8 & 127), 0, 100);
         c.ratchet = (int) (v >> 15 & 3) + 1;
+        c.gate = (int) (v >> 17 & 15);
+        c.cut = (int) (v >> 21 & 31);
+        const int p = (int) (v >> 26 & 63);
+        c.pitch = std::clamp (p >= 32 ? p - 64 : p, -24, 24);
         return c;
     }
 };
@@ -180,6 +188,7 @@ struct Hit
     int step = 0;
     float vel = 1.0f;
     double life = -1.0;       // Laenge in Samples (bzw. Ticks), < 0 = Slice spielt aus
+    int cut = 0, pitch = 0;   // FILTER und PITCH des Schlags
 };
 
 inline std::int64_t floorMod (std::int64_t a, std::int64_t m) { const auto r = a % m; return r < 0 ? r + m : r; }
@@ -226,9 +235,11 @@ inline void collect (const Config& c, double b0, double b1, double spb, int base
                     const double t = t0 + j * sub;
                     if (t < b0 - eps || t >= b1 - eps) continue;
                     Hit h;
-                    h.pad = pad; h.step = idx;
+                    h.pad = pad; h.step = idx; h.cut = s.cut; h.pitch = s.pitch;
                     h.vel = (float) s.vel / 127.0f * (1.0f - 0.1f * (float) j);
-                    h.life = c.gate || s.ratchet > 1 ? sub * spb : -1.0;
+                    // GATE der Zelle (Achtel eines Steps), sonst globales GATE, sonst spielt die Slice aus
+                    if (s.gate > 0) h.life = std::min (s.gate / 8.0 * rb, s.ratchet > 1 ? sub : 1.0e9) * spb;
+                    else h.life = c.gate || s.ratchet > 1 ? sub * spb : -1.0;
                     push (h, t);
                 }
             }

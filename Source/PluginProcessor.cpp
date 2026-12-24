@@ -56,6 +56,8 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
         l.add (std::make_unique<AudioParameterFloat> (pid (ch (i, "dec")), n + "Decay", NormalisableRange<float> (0.02f, 4.0f, 0.0f, 0.4f), 4.0f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction (decStr)));
         l.add (std::make_unique<AudioParameterBool> (pid (ch (i, "rev")), n + "Reverse", false));
+        l.add (std::make_unique<AudioParameterFloat> (pid (ch (i, "res")), n + "Resonance", NormalisableRange<float> (0.0f, 1.0f), 0.15f,
+                                                      AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
     }
 
     // Transient
@@ -169,7 +171,7 @@ ChopperProcessor::ChopperProcessor()
                            apvts.getRawParameterValue (ch (i, "vol")), apvts.getRawParameterValue (ch (i, "grp")),
                            apvts.getRawParameterValue (ch (i, "pitch")), apvts.getRawParameterValue (ch (i, "pan")),
                            apvts.getRawParameterValue (ch (i, "att")), apvts.getRawParameterValue (ch (i, "dec")),
-                           apvts.getRawParameterValue (ch (i, "rev")) };
+                           apvts.getRawParameterValue (ch (i, "rev")), apvts.getRawParameterValue (ch (i, "res")) };
     auto P = [this] (const char* id) { return apvts.getRawParameterValue (id); };
     pTrOn = P ("tr_on"); pTrAtt = P ("tr_att"); pTrSus = P ("tr_sus");
     pDlTime = P ("dl_time"); pDlFb = P ("dl_fb"); pDlTone = P ("dl_tone"); pDlRet = P ("dl_ret"); pDlPp = P ("dl_pp");
@@ -1131,6 +1133,7 @@ ChopperProcessor::Voice* ChopperProcessor::startVoice (int chan, int slice, floa
     const auto& pc = cp[(size_t) chan];
     if (pc.rev->load() > 0.5f) { v.dir = -1; v.pos = (double) jmax (v.start, jmin (v.end, d.length()) - 2); }
     v.attLen = (float) (sr * 0.001 * pc.att->load());
+    v.cutHz = 0.0f; v.s1L = v.s2L = v.s1R = v.s2R = 0.0f;
     const float dec = pc.dec->load();
     v.decLen = dec >= 3.99f ? 0.0f : (float) (sr * dec);
     padHits[(size_t) chan].fetch_add (1);
@@ -1157,6 +1160,15 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
         float* R = chanBuf.getWritePointer (v.chan * 2 + 1) + offset;
         // Pitch des Kanals (Varispeed, wie beim alten Hardware-Sampler): live aus dem Regler
         v.step = d.sampleRate / sr * std::exp2 ((double) (cp[(size_t) v.chan].pitch->load() + v.pitch) / 12.0);
+        // FILTER des Schlags: Tiefpass (State Variable, 12 dB) mit RESO des Pads
+        const bool filt = v.cutHz > 0.0f;
+        float fg = 0.0f, fk = 0.0f, fa1 = 0.0f, fa2 = 0.0f, fa3 = 0.0f;
+        if (filt)
+        {
+            fg = std::tan (MathConstants<float>::pi * jmin (v.cutHz, (float) sr * 0.45f) / (float) sr);
+            fk = 2.0f - 1.85f * cp[(size_t) v.chan].res->load();
+            fa1 = 1.0f / (1.0f + fg * (fg + fk)); fa2 = fg * fa1; fa3 = fg * fa2;
+        }
         for (int i = 0; i < n; ++i)
         {
             if (v.life >= 0.0 && ! v.stopping && (v.life -= 1.0) < 0.0)
@@ -1220,6 +1232,17 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
                 v.fade -= v.fadeStep;
                 if (v.fade <= 0.0f) { v.active = false; break; }
                 g *= v.fade;
+            }
+            if (filt)
+            {
+                auto tick = [&] (float x, float& s1, float& s2)
+                {
+                    const float v3 = x - s2, v1 = fa1 * s1 + fa2 * v3, v2 = s2 + fa2 * s1 + fa3 * v3;
+                    s1 = 2.0f * v1 - s1; s2 = 2.0f * v2 - s2;
+                    return v2;
+                };
+                l = tick (l, v.s1L, v.s2L);
+                r = tick (r, v.s1R, v.s2R);
             }
             L[i] += l * g;
             R[i] += r * g;
@@ -1409,7 +1432,12 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             if (slice < 0) continue;
             const float vel = 1.0f - pVel->load() * (1.0f - h.vel);
             if (auto* v = startVoice (h.pad, slice, vel, *d))
+            {
                 v->life = h.life;   // < 0: Slice spielt aus (One-Shot)
+                v->pitch = (float) h.pitch;
+                // FILTER des Schlags: 0 offen, 31 = 200 Hz
+                v->cutHz = h.cut > 0 ? (float) (20000.0 * std::pow (0.01, h.cut / 31.0)) : 0.0f;
+            }
         }
         renderPart (upTo);
     };

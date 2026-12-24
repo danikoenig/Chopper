@@ -48,8 +48,10 @@ int main (int argc, char** argv)
 
     // --- Engine: Grid -----------------------------------------------------------
     {
-        cq::Cell c; c.on = true; c.vel = 77; c.chance = 55; c.ratchet = 4;
-        check (cq::Cell::unpack (c.pack()) == c && cq::Cell::unpack (cq::Cell().pack()) == cq::Cell(), "Zelle packen/auspacken");
+        cq::Cell c; c.on = true; c.vel = 77; c.chance = 55; c.ratchet = 4; c.gate = 5; c.cut = 31; c.pitch = -24;
+        cq::Cell c2; c2.on = true; c2.pitch = 24; c2.cut = 1; c2.gate = 15;
+        check (cq::Cell::unpack (c.pack()) == c && cq::Cell::unpack (c2.pack()).pitch == 24 && cq::Cell::unpack (cq::Cell().pack()) == cq::Cell()
+               && cq::Cell::unpack (0u).pitch == 0 && cq::Cell::unpack (0u).gate == 0, "Zelle packen/auspacken (mit GATE, FILTER, PITCH)");
         std::vector<cq::SliceHit> h; for (int i = 0; i < 16; ++i) h.push_back ({ i / 16.0, i });
         auto o = cq::makeOriginal (h);
         int on = 0; bool diag = true;
@@ -172,6 +174,33 @@ int main (int argc, char** argv)
         { int pkAt = 0; float pk = 0; for (int i = 0; i < 4800; ++i) if (std::abs (rv.getSample (0, i)) > pk) { pk = std::abs (rv.getSample (0, i)); pkAt = i; }
           check (pkAt > 4000, "REVERSE spielt die Slice rueckwaerts"); }
 
+        // Spuren GATE, FILTER, PITCH im laufenden Pattern: Pad 1 auf Step 1
+        {
+            auto rec1 = [&] (cq::Cell cc)
+            {
+                p.clearPattern (1); p.setCell (1, 0, 0, cc); setp (p, "seq_pat", 1.0f); setp (p, "p2_rate", 4.0f);
+                head.play = true; head.ppq = 0.0;
+                AudioBuffer<float> all (1, 24000);
+                for (int b = 0; b < 50; ++b) { m.clear(); p.processBlock (o, m); all.copyFrom (0, b * 480, o, 0, 0, 480); head.ppq += 480.0 / 24000.0; }
+                head.play = false; for (int b = 0; b < 20; ++b) p.processBlock (o, m);
+                return all;
+            };
+            cq::Cell base; base.on = true; base.vel = 127;
+            auto full = rec1 (base);
+            auto gc = base; gc.gate = 4; auto half = rec1 (gc);   // ein halber Step = 3000 Samples
+            std::printf ("      GATE: halb %.4f, voll %.4f\n", half.getMagnitude (0, 3400, 1500), full.getMagnitude (0, 3400, 1500));
+            check (half.getMagnitude (0, 3400, 1500) < 1.0e-4f && full.getMagnitude (0, 3400, 1500) > 0.02f, "GATE der Zelle kuerzt den Schlag");
+            auto fc = base; fc.cut = 31; auto dark = rec1 (fc);
+            double hfF = 0, hfD = 0; for (int i = 1; i < 5000; ++i) { hfF += std::abs (full.getSample (0, i) - full.getSample (0, i - 1)); hfD += std::abs (dark.getSample (0, i) - dark.getSample (0, i - 1)); }
+            std::printf ("      FILTER zu: Hoehen %.0f %% von offen\n", 100.0 * hfD / hfF);
+            check (hfD < hfF * 0.4, "FILTER der Zelle macht den Schlag dunkel");
+            auto pc = base; pc.pitch = 12; auto up = rec1 (pc);
+            int lastF = 0, lastU = 0; for (int i = 0; i < 24000; ++i) { if (std::abs (full.getSample (0, i)) > 1e-3f) lastF = i; if (std::abs (up.getSample (0, i)) > 1e-3f) lastU = i; }
+            std::printf ("      PITCH +12: Slice klingt %d statt %d Samples\n", lastU, lastF);
+            check (std::abs (lastU * 2 - lastF) < 400, "PITCH der Zelle: eine Oktave hoeher, halb so lang");
+            setp (p, "seq_pat", 0.0f);
+        }
+
         // Exporte
         p.setHostBpm (120.0);
         setp (p, "x_bars", 1.0f);
@@ -212,6 +241,21 @@ int main (int argc, char** argv)
         check (L (2, 80.0, "Loop", 80.0).bars == 2, "BARS: DAW-Tempo entscheidet");
         auto t = L (4.3, 124.0, "Shaker 124 bpm");
         check (t.bars == 4 && std::abs (t.seconds - 4 * 240.0 / 124.0) < 1e-6, "BARS: Fahne hinter dem letzten Takt faellt weg");
+    }
+    // --- Laden ueber den Browser: Takte und Tempo aus Name und Laenge, auch bei laufender DAW mit 120 BPM ------------
+    {
+        ChopperProcessor p; Head head; head.bpm = 120.0; head.play = false; p.setPlayHead (&head);
+        p.setPlayConfigDetails (0, 2, 44100.0, 512); p.prepareToPlay (44100.0, 512);
+        AudioBuffer<float> o (2, 512); MidiBuffer m; p.processBlock (o, m);
+        const int len = (int) std::llround (4 * 240.0 / 124.0 * 44100.0);
+        AudioBuffer<float> b (2, len); b.clear();
+        for (int hit = 0; hit < 16; ++hit) for (int i = 0; i < 2000; ++i) { const float v = (float) std::sin (i * 0.3) * std::exp (-i / 300.0f) * 0.5f; const int at = (hit / 4) * (len / 4) + (hit % 4) * 1500 + i; b.setSample (0, at, v); b.setSample (1, at, v); }
+        auto f = File::getSpecialLocation (File::tempDirectory).getChildFile ("006 AT Permutation Perc Loop - Trip 124.wav"); f.deleteFile();
+        { std::unique_ptr<AudioFormatWriter> w (WavAudioFormat().createWriterFor (new FileOutputStream (f), 44100.0, 2, 24, {}, 0)); w->writeFromAudioSampleBuffer (b, 0, len); }
+        p.loadFile (f, true);
+        std::printf ("      Browser-Laden: %d Takte, Loop %.1f BPM\n", 1 << (int) p.apvts.getRawParameterValue ("bars")->load(), p.getLoopBpm());
+        check (std::abs (p.getLoopBpm() - 124.0) < 0.2, "Browser-Laden: 4 Takte bei 124 BPM erkannt");
+        p.setPlayHead (nullptr);
     }
     // --- Loop im laufenden Pattern tauschen, A / B, Vorhoeren ------------------------
     {
@@ -295,9 +339,17 @@ int main (int argc, char** argv)
                 { cq::Cell c; c.on = true; c.vel = vel; c.chance = ch; c.ratchet = ra; p.setCell (1, pad, st, c); }
                 setp (p, "c5_dly", 0.4f); setp (p, "c5_att", 12.0f); setp (p, "c5_dec", 0.35f); setp (p, "c5_pitch", -2.0f); setp (p, "c5_pan", -0.3f);
                 setp (p, "rm_all", 0.2f); setp (p, "theme", 0.0f);
-                p.uiSelectedPad = 4;
+                p.uiSelectedPad = 9;
+                int k = 0;
+                for (int st = 0; st < 16; ++st)   // Pad 10: Velocity als Welle
+                {
+                    cq::Cell c; c.on = st % 2 == 0 || st == 7 || st == 13; c.vel = 40 + (int) (80.0 * (0.5 + 0.5 * std::sin (st * 0.6)));
+                    if (c.on) { c.gate = (k++ % 3 == 0) ? 0 : 6; p.setCell (1, 9, st, c); }
+                    else p.setCell (1, 9, st, cq::Cell());
+                }
             }
             std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+            if (t == 1) if (auto* ce = dynamic_cast<ChopperEditor*> (ed.get())) ce->showGridMode (1);
             ed->setSize (ChopperEditor::W + (p.uiBrowser ? ChopperEditor::browserW : 0), ChopperEditor::H);
             p.setPlay (true);
             AudioBuffer<float> o (2, 512); MidiBuffer m;
