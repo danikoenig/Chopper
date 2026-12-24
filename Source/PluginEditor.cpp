@@ -392,7 +392,7 @@ void WaveView::paint (Graphics& g)
         const float x0 = sampleToX (sl[(size_t) sel]);
         const float x1 = sel + 1 < (int) sl.size() ? sampleToX (sl[(size_t) sel + 1]) : sampleToX (len);
         Colour col = T.acc;
-        for (int p = 0; p < 16; ++p) if (data->padSlice[(size_t) p] == sel) { col = padColour (T, p); break; }
+        col = sliceColour (sel);
         g.setColour (col.withAlpha (0.14f));
         g.fillRect (jmax (0.0f, x0), 0.0f, jmin ((float) w, x1) - jmax (0.0f, x0), (float) h);
     }
@@ -469,7 +469,7 @@ void WaveView::paint (Graphics& g)
         const bool goner = i == dragMarker && dragOut;   // wird beim Loslassen geloescht
         // Farbe des Pads, das diese Slice spielt
         Colour col = T.acc;
-        for (int p = 0; p < 16; ++p) if (data->padSlice[(size_t) p] == num - 1) { col = padColour (T, p); break; }
+        col = sliceColour (num - 1);
         g.setColour (goner ? T.textDim.withAlpha (0.4f) : col);
         g.fillRect (x, 0.0f, i == dragMarker ? 2.0f : 1.5f, (float) h);
         const String n (num);
@@ -734,16 +734,20 @@ void WaveView::showViewMenu (float x)
 }
 
 //==============================================================================
-Colour padColour (const ChopperColours::Theme& T, int pad)
+// Jede Slice hat ihre eigene Farbe (S1 orange, dann einmal rund um den Farbkreis)
+Colour sliceColour (int slice)
 {
-    switch (jlimit (0, 15, pad) / 4)
-    {
-        case 0:  return T.acc;                                     // 1-4: Orange
-        case 1:  return T.acc.interpolatedWith (T.text, 0.45f);    // 5-8: helles Orange
-        case 2:  return T.blue;                                    // 9-12: Blau
-        default: return T.blue.interpolatedWith (T.text, 0.45f);   // 13-16: helles Blau
-    }
+    const float h = std::fmod (0.07f + (float) jlimit (0, 15, slice) / 16.0f, 1.0f);
+    return Colour::fromHSV (h, 0.62f, 0.97f, 1.0f);
 }
+
+// Ein Pad hat die Farbe der Slice, die es spielt
+Colour padColour (const ChopperColours::Theme&, int pad, int slice)
+{
+    return sliceColour (slice >= 0 ? slice : pad);
+}
+
+static const Colour gridBlack (0xff08080a);
 
 //==============================================================================
 // Pads: 4 x 4, oben links Pad 1
@@ -768,8 +772,8 @@ void PadGrid::paint (Graphics& g)
     for (int i = 0; i < 16; ++i)
     {
         const auto r = padRect (i);
-        const Colour col = padColour (T, i);
         const int slice = d != nullptr ? d->sliceFor (i) : -1;
+        const Colour col = padColour (T, i, slice);
         const bool has = slice >= 0;
         g.setColour (T.inset);
         g.fillRoundedRectangle (r, 5.0f);
@@ -842,9 +846,9 @@ int StepGrid::stepAt (float x) const
 
 Rectangle<float> StepGrid::cellRect (int pad, int step) const
 {
-    const float x0 = (float) labelW + 8.0f, gapBeat = 8.0f, gap = 3.0f;
-    const float w = ((float) getWidth() - x0 - 3.0f * gapBeat - 12.0f * gap) / 16.0f;
-    const float x = x0 + (float) step * (w + gap) + (float) (step / 4) * (gapBeat - gap);
+    const float x0 = (float) labelW + 8.0f, gap = 3.0f;   // gleichmaessig, keine Vierergruppen
+    const float w = ((float) getWidth() - x0 - 15.0f * gap) / 16.0f;
+    const float x = x0 + (float) step * (w + gap);
     return { x, (float) pad * rowH() + 2.0f, w, rowH() - 4.0f };
 }
 
@@ -863,20 +867,10 @@ void StepGrid::paint (Graphics& g)
     const int now = ed.proc.shownStep.load();
     const int sel = ed.selectedPad();
     auto d = ed.proc.getData();
-    // laufender Step: Spalte blau hinterlegen
-    if (now >= 0)
-    {
-        const auto c = cellRect (0, now);
-        const auto col = Rectangle<float> (c.getX() - 2.0f, 0.0f, c.getWidth() + 4.0f, (float) getHeight());
-        g.setColour (T.blue.withAlpha (0.16f));
-        g.fillRoundedRectangle (col, 3.0f);
-        g.setColour (T.blue.withAlpha (0.7f));
-        g.drawRoundedRectangle (col.reduced (0.5f), 3.0f, 1.0f);
-    }
     for (int pad = 0; pad < 16; ++pad)
     {
-        const Colour col = T.acc;   // alle Schlaege in einer Farbe, die Zaehlzeiten zeigen das Raster
-        const Colour rowCol = padColour (T, pad);
+        const Colour rowCol = padColour (T, pad, d != nullptr ? d->sliceFor (pad) : -1);
+        const Colour col = rowCol;   // Schlaege in der Farbe ihrer Slice
         const float y = (float) pad * rowH();
         const bool has = d != nullptr && d->sliceFor (pad) >= 0;
         if (pad == sel)
@@ -906,9 +900,8 @@ void StepGrid::paint (Graphics& g)
             const auto r = cellRect (pad, st);
             const auto& c = cq::cell (p, pad, st);
             const bool beyond = st >= len;
-            // Zaehlzeiten 1, 5, 9, 13 etwas heller, damit das Raster lesbar bleibt
-            const Colour bg = st % 4 == 0 ? T.inset.interpolatedWith (T.text, 0.07f) : T.inset;
-            g.setColour (st == now ? bg.interpolatedWith (T.blue, 0.14f) : bg);
+            // ganz schwarz, nur der laufende Step leicht blau
+            g.setColour (st == now ? gridBlack.interpolatedWith (T.blue, 0.22f) : gridBlack);
             g.fillRoundedRectangle (r, 3.0f);
             if (c.on)
             {
@@ -920,7 +913,7 @@ void StepGrid::paint (Graphics& g)
                 g.fillRoundedRectangle (fr, 3.0f);
                 if (rat > 1)
                 {
-                    g.setColour (T.inset);
+                    g.setColour (gridBlack);
                     for (int k = 1; k < rat; ++k)
                         g.fillRect (r.getX() + r.getWidth() * (float) k / (float) rat - 1.0f, fr.getY(), 2.0f, fr.getHeight());
                 }
@@ -975,6 +968,7 @@ Rectangle<float> StepGrid::lenButton (bool plus) const
 
 void StepGrid::paintLane (Graphics& g)
 {
+    auto d = ed.proc.getData();
     const auto& T = ed.T();
     const int pat = ed.proc.currentPattern();
     const auto p = ed.proc.getPattern (pat);
@@ -1024,27 +1018,22 @@ void StepGrid::paintLane (Graphics& g)
         auto c0 = cellRect (0, st);
         const auto r = Rectangle<float> (c0.getX(), top.getY(), c0.getWidth(), top.getHeight());
         const bool beyond = st >= llen;
-        g.setColour (st % 4 == 0 ? T.inset.interpolatedWith (T.text, 0.07f) : T.inset);
+        g.setColour (st == now ? gridBlack.interpolatedWith (T.blue, 0.22f) : gridBlack);
         g.fillRoundedRectangle (r, 3.0f);
-        if (st == now)
-        {
-            g.setColour (T.blue.withAlpha (0.16f));
-            g.fillRoundedRectangle (r, 3.0f);
-            g.setColour (T.blue.withAlpha (0.7f));
-            g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
-        }
         for (float q : { 0.25f, 0.5f, 0.75f })
         {
             g.setColour (T.textDim.withAlpha (lane == cq::kPitch && q == 0.5f ? 0.35f : 0.12f));
             g.drawHorizontalLine ((int) (r.getBottom() - q * r.getHeight()), r.getX(), r.getRight());
         }
         // heller, wenn auf diesem Step ein Schlag liegt (bei gleich langer Spur und Pattern)
-        const Colour col = T.acc;
+        // Farbe der Slice, die auf diesem Step spielt
+        Colour col = T.acc;
         bool hit = true;
         if (llen == len)
         {
             hit = false;
-            for (int pad = 0; pad < 16; ++pad) if (cq::cell (p, pad, st).on) { hit = true; break; }
+            for (int pad = 0; pad < 16; ++pad)
+                if (cq::cell (p, pad, st).on) { hit = true; col = padColour (T, pad, d != nullptr ? d->sliceFor (pad) : -1); break; }
         }
         const int v = p.value (lane, st);
         const float fv = jmax (0.03f, laneValue (v));
@@ -1837,9 +1826,9 @@ void ChopperEditor::paintPadPanel (Graphics& g)
 {
     const auto& T = this->T();
     const int pad = selectedPad();
-    const Colour col = padColour (T, pad);
     auto d = proc.getData();
     const int slice = d != nullptr ? d->sliceFor (pad) : -1;
+    const Colour col = padColour (T, pad, slice);
     auto pic = Rectangle<float> ((float) panelR.getX() + 140.0f, (float) panelR.getY() + 120.0f, (float) panelR.getWidth() - 154.0f, 112.0f);
     g.setColour (T.inset);
     g.fillRoundedRectangle (pic, 4.0f);

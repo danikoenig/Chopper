@@ -4,7 +4,7 @@ CHOP and Grinder in one: drop in a loop, 16 steps play its slices in a new order
 ### v2.0.0
 CHOPPER is rebuilt as a drum machine for your loop. Projects made with 1.x keep their loop and slices, the patterns start fresh.
 - **16 pads**, pad 1 top left, playable from MIDI (C1 to D#2), with a pad panel: pitch, level, pan, color, attack, decay, delay, room, reverse, choke
-- **Drum grid**: rows are the pads, columns the steps. Steps 1, 5, 9, 13 are lighter, the playing step is blue
+- **Drum grid**: rows are the pads, columns the steps, on black. Every slice has its own colour on pads, markers and hits, the playing step lights up blue
 - **Lanes like on the OXI ONE**: velocity, gate, chance, ratchet, filter and pitch, one value per step, drawn with the mouse, each lane with its own length
 - **FILTER** card: cutoff, resonance, envelope and decay, a low-pass for every hit
 - **MONO / POLY**, mono by default. RATE starts at 1/8

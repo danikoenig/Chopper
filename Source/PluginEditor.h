@@ -134,7 +134,8 @@ private:
 };
 
 // Farbe eines Pads: vier Gruppen wie bei einer Drum Machine (1-4, 5-8, 9-12, 13-16)
-juce::Colour padColour (const ChopperColours::Theme& T, int pad);
+juce::Colour sliceColour (int slice);
+juce::Colour padColour (const ChopperColours::Theme& T, int pad, int slice = -1);
 
 // 16 Pads, oben links 1. Klick spielt und waehlt, Ziehen holt die Slice als WAV, Slice aus dem Display hier ablegen
 class PadGrid : public juce::Component, public juce::DragAndDropTarget
