@@ -45,6 +45,7 @@ class Segmented : public juce::Component
 {
 public:
     Segmented (juce::RangedAudioParameter* p, juce::StringArray labels);
+    void setTooltip (const juce::String& t) { for (auto* b : buttons) b->setTooltip (t); }
     void resized() override;
 private:
     void update (int idx);
@@ -261,7 +262,8 @@ private:
     WaveView wave { *this };
     std::unique_ptr<Segmented> modeSeg, barsSeg, slicesSeg;
     std::unique_ptr<ParamKnob> sensKnob;
-    std::unique_ptr<LedButton> snapLed, gateLed, bounceLed, monoLed;
+    std::unique_ptr<LedButton> snapLed, gateLed, bounceLed;
+    std::unique_ptr<Segmented> voicesSeg;
     DragExportButton dragSlice, dragTake;
     juce::TextButton split2 { "SPLIT 2" }, split4 { "SPLIT 4" };
 

@@ -19,7 +19,7 @@ enum Order { kFwd = 0, kRev, kPing, kRnd };
 struct Cell
 {
     bool on = false;
-    int vel = 100;      // 1..127
+    int vel = 127;      // 1..127
     int chance = 100;   // 0..100 %
     int ratchet = 1;    // 1..4
     int gate = 0;       // 0 = FULL (Slice spielt aus), 1..15 = Laenge in Achteln eines Steps
@@ -78,7 +78,6 @@ inline Pattern makeOriginal (const std::vector<SliceHit>& hits)
         const int st = std::clamp ((int) std::floor (h.pos * kSteps + 0.5), 0, kSteps - 1);
         auto& c = cell (p, std::clamp (h.pad, 0, kPads - 1), st);
         c.on = true;
-        c.vel = 110;
     }
     return p;
 }

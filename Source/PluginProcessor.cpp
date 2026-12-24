@@ -115,7 +115,8 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
     // 1.4.0: BOUNCE - am Slice-Ende rueckwaerts weiterlaufen, solange die Note gehalten wird (wie der Alternating Loop des S950)
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "bounce", 4 }, "Bounce (Alternating Loop)", false));
     // MONO: jede neue Slice blendet alle anderen aus, wie ein REX-Player in Mono
-    l.add (std::make_unique<AudioParameterBool> (ParameterID { "mono", 5 }, "Mono", false));
+    // 2.0: MONO (Standard) - jeder neue Schlag blendet alle anderen aus. POLY: alles klingt aus
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "voices", 6 }, "Voices", StringArray { "Mono", "Poly" }, 0));
 
     // Sequencer
     l.add (std::make_unique<AudioParameterBool> (pid ("seq_on"), "Sequencer On", true));
@@ -177,7 +178,7 @@ ChopperProcessor::ChopperProcessor()
     pDlTime = P ("dl_time"); pDlFb = P ("dl_fb"); pDlTone = P ("dl_tone"); pDlRet = P ("dl_ret"); pDlPp = P ("dl_pp");
     pDlAll = P ("dl_all"); pRmAll = P ("rm_all");
     pRmSize = P ("rm_size"); pRmDecay = P ("rm_decay"); pRmTone = P ("rm_tone"); pRmRet = P ("rm_ret");
-    pClOn = P ("cl_on"); pClHard = P ("cl_hard"); pClDrive = P ("cl_drive"); pClMix = P ("cl_mix"); pVel = P ("vel"); pGate = P ("gate"); pBounce = P ("bounce"); pMono = P ("mono"); pOut = P ("out");
+    pClOn = P ("cl_on"); pClHard = P ("cl_hard"); pClDrive = P ("cl_drive"); pClMix = P ("cl_mix"); pVel = P ("vel"); pGate = P ("gate"); pBounce = P ("bounce"); pMono = P ("voices"); pOut = P ("out");
     pMode = P ("mode"); pSens = P ("sens"); pBars = P ("bars"); pSlices = P ("slices"); pSnap = P ("snap");
 
     pSeqOn = P ("seq_on"); pSeqTrig = P ("seq_trig"); pSeqPat = P ("seq_pat"); pSwing = P ("swing"); pOrder = P ("order");
@@ -1095,7 +1096,7 @@ ChopperProcessor::Voice* ChopperProcessor::startVoice (int chan, int slice, floa
 
     // Mute Group: andere Pads derselben Gruppe (und das Pad selbst) abschneiden. MONO: alle
     const int grp = roundToInt (cp[(size_t) chan].grp->load());
-    const bool mono = pMono->load() > 0.5f;
+    const bool mono = pMono->load() < 0.5f;
     for (auto& v : voices)
     {
         if (! v.active || v.stopping) continue;
@@ -1430,7 +1431,8 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             if (h.kick) { kick.trigger (h.vel); kickHits.fetch_add (1); continue; }
             const int slice = ready ? d->sliceFor (h.pad) : -1;
             if (slice < 0) continue;
-            const float vel = 1.0f - pVel->load() * (1.0f - h.vel);
+            // Velocity wirkt wie ein Lautstaerkeregler: 64 = -12 dB
+            const float vel = 1.0f - pVel->load() * (1.0f - h.vel * h.vel);
             if (auto* v = startVoice (h.pad, slice, vel, *d))
             {
                 v->life = h.life;   // < 0: Slice spielt aus (One-Shot)
@@ -1484,7 +1486,8 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         {
             // C1 bis D#2 spielen die 16 Pads
             const int slice = d->sliceFor (pad);
-            const float vel = 1.0f - pVel->load() * (1.0f - m.getFloatVelocity());
+            const float mv = m.getFloatVelocity();
+            const float vel = 1.0f - pVel->load() * (1.0f - mv * mv);
             if (slice >= 0)
             {
                 if (auto* v = startVoice (pad, slice, vel, *d)) v->note = m.getNoteNumber();

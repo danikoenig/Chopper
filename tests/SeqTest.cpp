@@ -201,6 +201,45 @@ int main (int argc, char** argv)
             setp (p, "seq_pat", 0.0f);
         }
 
+        // MONO (Standard) und POLY: C1, dann C#1 kurz danach
+        {
+            auto two = [&] (bool poly, bool first, bool second)
+            {
+                setp (p, "voices", poly ? 1.0f : 0.0f);
+                for (int b = 0; b < 30; ++b) p.processBlock (o, m);
+                AudioBuffer<float> all (1, 9600);
+                for (int b = 0; b < 20; ++b)
+                {
+                    m.clear();
+                    if (b == 0 && first) m.addEvent (MidiMessage::noteOn (1, 36, 1.0f), 0);
+                    if (b == 4 && second) m.addEvent (MidiMessage::noteOn (1, 37, 1.0f), 0);
+                    p.processBlock (o, m); all.copyFrom (0, b * 480, o, 0, 0, 480);
+                }
+                m.clear();
+                return all;
+            };
+            check (p.apvts.getRawParameterValue ("voices")->load() < 0.5f, "Neues CHOPPER startet in MONO");
+            auto mono = two (false, true, true), poly = two (true, true, true), only2 = two (true, false, true);
+            double dm = 0, dp = 0; for (int i = 2400; i < 9600; ++i) { dm += std::abs (mono.getSample (0, i) - only2.getSample (0, i)); dp += std::abs (poly.getSample (0, i) - only2.getSample (0, i)); }
+            std::printf ("      Rest der ersten Slice: MONO %.2f, POLY %.2f\n", dm, dp);
+            check (dm < dp * 0.02 && dp > 1.0, "MONO schneidet, POLY laesst ausklingen");
+            setp (p, "voices", 0.0f);
+            // Velocity wie ein Lautstaerkeregler: 64 = etwa -12 dB
+            setp (p, "vel", 1.0f);
+            for (int b = 0; b < 30; ++b) p.processBlock (o, m);
+            float pk[2] {};
+            for (int k = 0; k < 2; ++k)
+            {
+                m.addEvent (MidiMessage::noteOn (1, 38, (uint8) (k == 0 ? 127 : 64)), 0);
+                for (int b = 0; b < 6; ++b) { p.processBlock (o, m); m.clear(); pk[k] = jmax (pk[k], o.getMagnitude (0, 0, 480)); }
+                for (int b = 0; b < 30; ++b) p.processBlock (o, m);
+            }
+            const float db = Decibels::gainToDecibels (pk[1] / pk[0]);
+            std::printf ("      Velocity 64 gegen 127: %.1f dB\n", db);
+            check (db < -10.5f && db > -13.5f, "Velocity wirkt kraeftig");
+            setp (p, "vel", 0.0f);
+        }
+
         // Exporte
         p.setHostBpm (120.0);
         setp (p, "x_bars", 1.0f);

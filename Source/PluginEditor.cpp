@@ -737,10 +737,10 @@ Colour padColour (const ChopperColours::Theme& T, int pad)
 {
     switch (jlimit (0, 15, pad) / 4)
     {
-        case 0:  return T.acc;                                     // 1-4
-        case 1:  return T.blue;                                    // 5-8
-        case 2:  return Colour (0xffe6c84a);                       // 9-12
-        default: return Colour (0xffb58cf2);                       // 13-16
+        case 0:  return T.acc;                                     // 1-4: Orange
+        case 1:  return T.acc.interpolatedWith (T.text, 0.45f);    // 5-8: helles Orange
+        case 2:  return T.blue;                                    // 9-12: Blau
+        default: return T.blue.interpolatedWith (T.text, 0.45f);   // 13-16: helles Blau
     }
 }
 
@@ -862,12 +862,15 @@ void StepGrid::paint (Graphics& g)
     const int now = ed.proc.shownStep.load();
     const int sel = ed.selectedPad();
     auto d = ed.proc.getData();
-    // laufender Step: Spalte hell hinterlegen
+    // laufender Step: Spalte blau hinterlegen
     if (now >= 0)
     {
         const auto c = cellRect (0, now);
-        g.setColour (T.text.withAlpha (0.06f));
-        g.fillRoundedRectangle (c.getX() - 2.0f, 0.0f, c.getWidth() + 4.0f, (float) getHeight(), 3.0f);
+        const auto col = Rectangle<float> (c.getX() - 2.0f, 0.0f, c.getWidth() + 4.0f, (float) getHeight());
+        g.setColour (T.blue.withAlpha (0.16f));
+        g.fillRoundedRectangle (col, 3.0f);
+        g.setColour (T.blue.withAlpha (0.7f));
+        g.drawRoundedRectangle (col.reduced (0.5f), 3.0f, 1.0f);
     }
     for (int pad = 0; pad < 16; ++pad)
     {
@@ -901,8 +904,13 @@ void StepGrid::paint (Graphics& g)
             const auto r = cellRect (pad, st);
             const auto& c = cq::cell (p, pad, st);
             const bool beyond = st >= len;
-            g.setColour ((st / 4) % 2 == 0 ? T.inset : T.inset.brighter (0.06f));
+            g.setColour (st == now ? T.inset.interpolatedWith (T.blue, 0.12f) : T.inset);
             g.fillRoundedRectangle (r, 3.0f);
+            if (st % 4 == 0)   // Zaehlzeit: feine Kante links
+            {
+                g.setColour (T.cardBorder);
+                g.fillRect (r.getX(), r.getY() + 2.0f, 1.0f, r.getHeight() - 4.0f);
+            }
             if (c.on)
             {
                 float f = (float) c.vel / 127.0f;
@@ -1022,12 +1030,14 @@ void StepGrid::paintLane (Graphics& g)
         auto c0 = cellRect (0, st);
         auto r = Rectangle<float> (c0.getX(), top.getY(), c0.getWidth(), top.getHeight());
         const auto& c = cq::cell (p, sel, st);
-        g.setColour ((st / 4) % 2 == 0 ? T.inset : T.inset.brighter (0.06f));
+        g.setColour (T.inset);
         g.fillRoundedRectangle (r, 3.0f);
         if (st == now)
         {
-            g.setColour (T.text.withAlpha (0.07f));
+            g.setColour (T.blue.withAlpha (0.16f));
             g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (T.blue.withAlpha (0.7f));
+            g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
         }
         // Hilfslinien bei 25, 50, 75 % (bei PITCH die Mitte etwas deutlicher)
         for (float q : { 0.25f, 0.5f, 0.75f })
@@ -1038,7 +1048,7 @@ void StepGrid::paintLane (Graphics& g)
         auto stepNo = [&, r] (bool onBar)
         {
             g.setFont (ed.lnf.F (10.0f));
-            g.setColour (onBar ? T.inset.withAlpha (0.8f) : T.textDim.withAlpha (0.5f));
+            g.setColour (st == now ? T.blue.brighter (0.4f) : (onBar ? T.inset.withAlpha (0.8f) : T.textDim.withAlpha (0.5f)));
             g.drawText (String (st + 1), r.withTop (r.getBottom() - 16.0f), Justification::centred, false);
         };
         if (! c.on) { stepNo (false); continue; }
@@ -1151,7 +1161,7 @@ void StepGrid::mouseDown (const MouseEvent& e)
     touched.clear();
     painting = true;
     paintOn = ! c.on;
-    if (paintOn) c = cq::Cell { true, 100, 100, 1, 0 };
+    if (paintOn) c = cq::Cell { true };
     else c.on = false;
     proc.setCell (pat, pad, st, c);
     touched.push_back (pad * 16 + st);
@@ -1171,7 +1181,7 @@ void StepGrid::mouseDrag (const MouseEvent& e)
         touched.push_back (key);
         auto c = proc.getCell (pat, pad, st);
         if (c.on == paintOn) return;
-        if (paintOn) c = cq::Cell { true, 100, 100, 1, 0 }; else c.on = false;
+        if (paintOn) c = cq::Cell { true }; else c.on = false;
         proc.setCell (pat, pad, st, c);
         return;
     }
@@ -1218,9 +1228,10 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     snapLed = std::make_unique<LedButton> (*this, P ("snap"), "SNAP");
     gateLed = std::make_unique<LedButton> (*this, P ("gate"), "GATE");
     bounceLed = std::make_unique<LedButton> (*this, P ("bounce"), "BOUNCE");
-    monoLed = std::make_unique<LedButton> (*this, P ("mono"), "MONO");
+    voicesSeg = std::make_unique<Segmented> (P ("voices"), StringArray { "MONO", "POLY" });
+    voicesSeg->setTooltip ("MONO: every new hit cuts off the last one, like the loop itself. POLY: every hit rings out");
     for (Component* c : std::initializer_list<Component*> { modeSeg.get(), barsSeg.get(), slicesSeg.get(), sensKnob.get(), snapLed.get(),
-                                                            gateLed.get(), bounceLed.get(), monoLed.get(), &dragSlice, &dragTake, &split2, &split4 })
+                                                            gateLed.get(), bounceLed.get(), &dragSlice, &dragTake, &split2, &split4 })
         content.addAndMakeVisible (c);
     dragSlice.setTooltip ("Drag the selected slice as WAV into your DAW");
     dragTake.setTooltip ("Drag the last bars you heard as WAV");
@@ -1312,7 +1323,33 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     randBtn.onClick = [this] { proc.randomPattern (proc.currentPattern()); };
     randBtn.setTooltip ("A new pattern from the pads. DENSITY: how busy");
     randBtn.getProperties().set ("on", true);
-    clearBtn.onClick = [this] { proc.clearPattern (proc.currentPattern()); };
+    clearBtn.onClick = [this]
+    {
+        const int pat = proc.currentPattern();
+        if (grid.mode == StepGrid::kSteps) { proc.clearPattern (pat); return; }
+        // in einer Spur: nur diesen Wert auf die Grundeinstellung, die Schlaege bleiben. Mit Shift fuer alle Pads
+        proc.pushPatternUndo();
+        const bool all = ModifierKeys::currentModifiers.isShiftDown();
+        for (int pad = 0; pad < 16; ++pad)
+        {
+            if (! all && pad != selectedPad()) continue;
+            for (int st = 0; st < 16; ++st)
+            {
+                auto c = proc.getCell (pat, pad, st);
+                const cq::Cell def;
+                switch (grid.mode)
+                {
+                    case StepGrid::kVelocity: c.vel = def.vel; break;
+                    case StepGrid::kGate:     c.gate = def.gate; break;
+                    case StepGrid::kChance:   c.chance = def.chance; break;
+                    case StepGrid::kRatchet:  c.ratchet = def.ratchet; break;
+                    case StepGrid::kFilter:   c.cut = def.cut; break;
+                    default:                  c.pitch = def.pitch; break;
+                }
+                proc.setCell (pat, pad, st, c);
+            }
+        }
+    };
     patUndoBtn.onClick = [this] { proc.undoPattern(); };
     auto sideKnob = [this] (std::unique_ptr<ParamKnob>& k, const char* id, const char* label)
     {
@@ -1328,6 +1365,7 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     for (int i = 1; i <= cq::kSteps; ++i) lenBox.addItem (String (i), i);
     dragSeq.setTooltip ("Drag the pattern, through delay, room and out, as WAV");
     dragSeqMidi.setTooltip ("Drag the pattern as MIDI: pad 1 on C1");
+    content.addAndMakeVisible (*voicesSeg);
     for (Component* c : std::initializer_list<Component*> { &playBtn, &origBtn, &randBtn, &clearBtn, &patUndoBtn,
                                                             &ratePop, &lenBox, &xBarsPop, &dragSeq, &dragSeqMidi })
         content.addAndMakeVisible (c);
@@ -1405,8 +1443,7 @@ void ChopperEditor::layout()
         barsSeg->setBounds (x, y + 80, 150, 24);
         slicesSeg->setBounds (x + 170, y + 80, 166, 24);
         gateLed->setBounds (x, y + 116, 58, 22);
-        monoLed->setBounds (x + 60, y + 116, 60, 22);
-        bounceLed->setBounds (x + 122, y + 116, 76, 22);
+        bounceLed->setBounds (x + 64, y + 116, 76, 22);
         split2.setBounds (x + 210, y + 115, 61, 24);
         split4.setBounds (x + 275, y + 115, 61, 24);
         dragSlice.setBounds (x, y + 146, 166, 24);
@@ -1436,20 +1473,21 @@ void ChopperEditor::layout()
         const int y1 = seqR.getY() + 16, y2 = seqR.getY() + 50, sh = 26;
         int x = seqR.getX() + 14;
         auto put = [&] (Component& c, int y, int w, int gap) { c.setBounds (x, y, w, sh); x += w + gap; };
-        for (auto* b : modeBtns) put (*b, y1, 72, 3);
-        x += 24;
+        for (auto* b : modeBtns) put (*b, y1, 70, 3);
+        x += 16;
         for (auto* b : patBtns) put (*b, y1, 38, 4);
-        x += 24;
+        x += 16;
         put (origBtn, y1, 92, 6);
         put (randBtn, y1, 92, 8);
         densKnob->setBounds (x, y1 - 5, 96, 36); x += 104;
-        put (clearBtn, y1, 70, 6);
+        put (clearBtn, y1, 100, 6);
         put (patUndoBtn, y1, 62, 0);
 
         x = seqR.getX() + 14 + 38;
         ratePop.setBounds (x, y2 + 2, 76, 22);   x += 76 + 58;
         lenBox.setBounds (x, y2 + 2, 60, 22);    x += 60 + 24;
-        swingKnob->setBounds (x, y2 - 5, 96, 36);
+        swingKnob->setBounds (x, y2 - 5, 96, 36); x += 110;
+        voicesSeg->setBounds (x, y2 + 1, 130, 24);
         int rx = seqR.getRight() - 14;
         for (auto* b : { &dragSeq, &dragSeqMidi }) { rx -= 96; b->setBounds (rx, y2, 96, sh); rx -= 6; }
         rx -= 92;
@@ -1509,6 +1547,9 @@ int ChopperEditor::selectedSlice() const
 void ChopperEditor::setGridMode (int m)
 {
     grid.mode = m;
+    static const char* const resetNames[] = { "CLEAR", "RESET VEL", "RESET GATE", "RESET CHANCE", "RESET RATCHET", "RESET FILTER", "RESET PITCH" };
+    clearBtn.setButtonText (resetNames[jlimit (0, 6, m)]);
+    clearBtn.setTooltip (m == 0 ? "Clears the whole pattern" : "Back to the default for the selected pad (Shift: all pads). The hits stay");
     for (int i = 0; i < modeBtns.size(); ++i) { modeBtns[i]->getProperties().set ("on", i == m); modeBtns[i]->repaint(); }
     grid.repaint();
 }
