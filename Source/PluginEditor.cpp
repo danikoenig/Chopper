@@ -5,28 +5,17 @@ using namespace ChopperIds;
 
 namespace
 {
-    // Kartenpositionen im Entwurf (1640 x 900)
+    // Kartenpositionen im Entwurf (1640 x 990)
     const Rectangle<int> headerR  { 14, 14, 1612, 44 };
-    const Rectangle<int> displayR { 14, 78, 870, 200 };
-    const Rectangle<int> sliceR   { 900, 78, 336, 200 };
-    const Rectangle<int> seqR     { 14, 298, 1222, 628 };
-    const Rectangle<int> waveR    { 36, 120, 826, 142 };
-    constexpr int fxX = 1252, fxW = 374, fxH = 134;
-    // 0 Kick, 1 Transient, 2 Clipper (nebeneinander), 3 Delay, 4 Room, 5 Output
-    const Rectangle<int> kickR    { fxX, 78, fxW, 200 };
-    Rectangle<int> fxCard (int i)
-    {
-        constexpr int y0 = 298, dy = fxH + 17;
-        switch (i)
-        {
-            case 0:  return { fxX, y0, 180, fxH };                 // TRANSIENT
-            case 1:  return { fxX, y0 + dy, fxW, fxH };            // DELAY
-            case 2:  return { fxX, y0 + 2 * dy, fxW, fxH };        // ROOM
-            case 3:  return { fxX + 194, y0, 180, fxH };           // CLIPPER
-            default: return { fxX, y0 + 3 * dy, fxW, fxH + 40 };   // OUTPUT
-        }
-    }
-    constexpr int stripX0 = 80, stripStep = 72, stripY = 428, stripH = 488;
+    const Rectangle<int> displayR { 14, 72, 1222, 180 };
+    const Rectangle<int> waveR    { 36, 114, 1178, 122 };
+    const Rectangle<int> sliceR   { 1252, 72, 374, 180 };
+    const Rectangle<int> padsR    { 14, 266, 456, 246 };
+    const Rectangle<int> panelR   { 484, 266, 752, 246 };
+    const Rectangle<int> seqR     { 14, 526, 1222, 450 };
+    const Rectangle<int> delayR   { 1252, 266, 374, 200 };
+    const Rectangle<int> roomR    { 1252, 480, 374, 200 };
+    const Rectangle<int> outR     { 1252, 694, 374, 282 };
 }
 
 //==============================================================================
@@ -199,256 +188,6 @@ void ChoicePop::bind (RangedAudioParameter* p, StringArray n, LookAndFeel* lf)
 }
 
 //==============================================================================
-StepStrip::StepStrip (ChopperEditor& e, int i) : ed (e), index (i)
-{
-    auto make = [&] (std::unique_ptr<ParamKnob>& k, const char* id, bool fader)
-    {
-        k = std::make_unique<ParamKnob> (e, "", false, ! fader, fader);
-        k->bind (e.P (ch (i, id)));
-        addAndMakeVisible (*k);
-    };
-    make (color, "color", false); make (dly, "dly", false); make (rm, "rm", false);
-    make (gain, "gain", false);   make (pitch, "pitch", false); make (vol, "vol", true);
-}
-
-void StepStrip::resized()
-{
-    int row = 0;
-    for (auto* k : { color.get(), dly.get(), rm.get(), gain.get(), pitch.get() })
-        k->setBounds ((getWidth() - 42) / 2, knobY + row++ * knobH, 42, 42);
-    const int fy = knobY + 5 * knobH + 4;
-    vol->setBounds ((getWidth() - 48) / 2, fy, 48, getHeight() - 6 - fy);
-}
-
-void StepStrip::refresh()
-{
-    // stumm oder ausserhalb von STEPS: ganzer Zug gedimmt
-    const int pat = ed.proc.currentPattern();
-    const bool used = index < roundToInt (ed.proc.apvts.getRawParameterValue (patId (pat, "len"))->load());
-    const float a = ! used ? 0.2f : (ed.proc.getStep (pat, index).on ? 1.0f : 0.4f);
-    for (auto* k : { color.get(), dly.get(), rm.get(), gain.get(), pitch.get(), vol.get() }) k->setAlpha (a);
-    repaint();
-}
-
-void StepStrip::paint (Graphics& g)
-{
-    const auto& T = ed.T();
-    const int pat = ed.proc.currentPattern();
-    const auto st = ed.proc.getStep (pat, index);
-    const bool used = index < roundToInt (ed.proc.apvts.getRawParameterValue (patId (pat, "len"))->load());
-    const bool now = ed.proc.shownStep.load() == index;
-    const bool sel = ed.proc.uiSelectedPad == index;
-    const float dim = ! used ? 0.3f : 1.0f;
-    const float rad = jmin (4.0f, T.radius);
-    auto full = getLocalBounds().toFloat().reduced (0.5f);
-
-    // Spalte: jeder Schlag heller, der laufende Step leuchtet (wie bei Grinder)
-    g.setColour (index % 4 == 0 ? T.cardBorder.withAlpha (0.55f) : T.inset.withAlpha (0.45f));
-    g.fillRoundedRectangle (full, rad);
-    if (now || glow > 0.01f)
-    {
-        g.setColour (T.acc.withAlpha (jmax (now ? 0.10f : 0.0f, 0.22f * glow)));
-        g.fillRoundedRectangle (full, rad);
-    }
-    g.setColour (hover ? T.text : (now ? T.acc : (sel ? T.acc.withAlpha (0.45f) : T.cardBorder)));
-    g.drawRoundedRectangle (full, rad, now || hover ? 1.6f : 1.0f);
-
-    auto button = [&] (Rectangle<int> ri, const String& text, Colour c, bool lit, float h)
-    {
-        auto r = ri.toFloat().reduced (0.5f);
-        g.setColour (lit ? c.withMultipliedAlpha (dim) : T.inset);
-        g.fillRoundedRectangle (r, 3.0f);
-        g.setColour ((lit ? c : c.withAlpha (0.45f)).withMultipliedAlpha (dim));
-        g.drawRoundedRectangle (r, 3.0f, 1.0f);
-        g.setFont (ed.lnf.F (h));
-        g.setColour ((lit ? T.inset : T.textDim).withMultipliedAlpha (dim));
-        g.drawText (text, ri, Justification::centred, false);
-    };
-
-    // Slice
-    auto d = ed.proc.getData();
-    const int slice = d ? d->sliceFor (st.pad) : -1;
-    auto sr = sliceR().toFloat();
-    g.setColour (T.inset);
-    g.fillRoundedRectangle (sr, 3.0f);
-    g.setFont (ed.lnf.F (9.0f, false));
-    g.setColour (T.textDim.withMultipliedAlpha (dim));
-    g.drawText (String (index + 1), sr.reduced (4.0f, 2.0f).removeFromTop (11.0f), Justification::centredLeft, false);
-    String tag;
-    if (st.ratchet > 1) tag << "x" << st.ratchet;
-    if (st.rev) tag << (tag.isEmpty() ? "" : " ") << "REV";
-    if (tag.isNotEmpty())
-    {
-        g.setColour (T.blue.brighter (0.4f).withMultipliedAlpha (st.on ? dim : 0.4f));
-        g.drawText (tag, sr.reduced (4.0f, 2.0f).removeFromTop (11.0f), Justification::centredRight, false);
-    }
-    g.setFont (ed.lnf.F (17.0f));
-    g.setColour ((st.on ? T.acc : T.textDim.withAlpha (0.5f)).withMultipliedAlpha (dim));
-    g.drawText (slice >= 0 ? "S" + String (slice + 1) : String ("-"), sr.withTrimmedTop (11.0f), Justification::centred, false);
-
-    // ON / MUTE, OCT
-    if (st.on) button (onR(), "ON", T.acc, true, 10.0f);
-    else       button (onR(), "MUTE", T.textDim, false, 10.0f);
-    const int oct = st.pitch / 12;
-    button (offR(), st.nudge == 0 ? String ("OFFSET") : "+" + String (st.nudge) + "/16", T.blue, st.nudge != 0, 10.0f);
-    static const char* fadeNames[] = { "FADE", "SOFT", "MED", "LONG" };
-    button (fadeR(), fadeNames[st.fade & 3], T.blue, st.fade != 0, 9.5f);
-    {
-        // Schloss: zu = RE-ROLL und CHOP IT lassen den Step in Ruhe
-        auto r = lockR().toFloat().reduced (0.5f);
-        g.setColour (st.lock ? T.acc.withMultipliedAlpha (dim) : T.inset);
-        g.fillRoundedRectangle (r, 3.0f);
-        g.setColour ((st.lock ? T.acc : T.textDim.withAlpha (0.45f)).withMultipliedAlpha (dim));
-        g.drawRoundedRectangle (r, 3.0f, 1.0f);
-        const auto c = r.getCentre();
-        const Colour ic = (st.lock ? T.inset : T.textDim).withMultipliedAlpha (dim);
-        g.setColour (ic);
-        g.fillRoundedRectangle (c.x - 5.0f, c.y - 1.0f, 10.0f, 7.0f, 1.5f);
-        Path sh;
-        const float lift = st.lock ? 0.0f : 2.5f;
-        sh.addCentredArc (c.x, c.y - 2.5f - lift, 3.2f, 3.4f, 0.0f, -MathConstants<float>::halfPi, st.lock ? MathConstants<float>::halfPi : 0.0f, true);
-        if (! st.lock) sh.lineTo (c.x + 3.2f, c.y - 2.5f);
-        g.strokePath (sh, PathStrokeType (1.5f));
-        if (! st.lock) g.drawLine (c.x - 3.2f, c.y - 1.0f, c.x - 3.2f, c.y - 2.5f - lift, 1.5f);
-        else g.drawLine (c.x - 3.2f, c.y - 1.0f, c.x - 3.2f, c.y - 2.5f, 1.5f);
-    }
-    button (octR(), oct == 0 ? String ("OCT") : (oct > 0 ? "+" : "") + String (oct) + " OCT", T.blue, oct != 0, 10.0f);
-}
-
-void StepStrip::mouseDown (const MouseEvent& e)
-{
-    dragging = moved = false;
-    ed.selectStep (index);
-    if (e.mods.isPopupMenu()) { showMenu(); return; }
-    auto& p = ed.proc;
-    const int pat = p.currentPattern();
-    auto st = p.getStep (pat, index);
-    if (sliceR().contains (e.getPosition()))
-    {
-        dragging = true;
-        startPad = st.pad;
-        p.previewStep (index);
-    }
-    else if (onR().contains (e.getPosition()))
-    {
-        p.pushPatternUndo();
-        p.setStepOn (pat, index, ! st.on);
-    }
-    else if (offR().contains (e.getPosition()))
-    {
-        // jeder Klick ein Sechzehntel spaeter: 0, +1, +2, +3. Mit Shift zurueck
-        p.pushPatternUndo();
-        st.nudge = (st.nudge + (e.mods.isShiftDown() ? 3 : 1)) % 4;
-        p.setStep (pat, index, st);
-    }
-    else if (fadeR().contains (e.getPosition()))
-    {
-        // FADE: aus, SOFT, MED, LONG. Mit Shift zurueck
-        p.pushPatternUndo();
-        st.fade = (st.fade + (e.mods.isShiftDown() ? 3 : 1)) % 4;
-        p.setStep (pat, index, st);
-    }
-    else if (lockR().contains (e.getPosition()))
-    {
-        p.pushPatternUndo();
-        st.lock = ! st.lock;
-        p.setStep (pat, index, st);
-    }
-    else if (octR().contains (e.getPosition()))
-    {
-        // jeder Klick eine Oktave weiter: 0, +1, +2, -2, -1. Mit Shift zurueck
-        const int o = st.pitch / 12 + (e.mods.isShiftDown() ? -1 : 1);
-        p.pushPatternUndo();
-        st.pitch = 12 * (o > 2 ? -2 : (o < -2 ? 2 : o));
-        p.setStep (pat, index, st);
-    }
-}
-
-void StepStrip::mouseDrag (const MouseEvent& e)
-{
-    auto d = ed.proc.getData();
-    if (! dragging || d == nullptr || d->slices.empty()) return;
-    const int want = jlimit (0, (int) d->slices.size() - 1, startPad - e.getDistanceFromDragStartY() / 8);
-    const int pat = ed.proc.currentPattern();
-    auto st = ed.proc.getStep (pat, index);
-    if (st.pad == want) return;
-    if (! moved) { ed.proc.pushPatternUndo(); moved = true; }
-    st.pad = want;
-    ed.proc.setStep (pat, index, st);
-    ed.selectStep (index);
-    ed.proc.stopPreview();
-    ed.proc.previewStep (index);
-}
-
-void StepStrip::mouseUp (const MouseEvent&) { if (dragging) ed.proc.stopPreview(); dragging = false; }
-
-bool StepStrip::isInterestedInDragSource (const SourceDetails& d) { return d.description.toString().startsWith ("slice:"); }
-void StepStrip::itemDropped (const SourceDetails& d)
-{
-    hover = false;
-    auto& p = ed.proc;
-    p.pushPatternUndo();
-    const int pat = p.currentPattern();
-    auto st = p.getStep (pat, index);
-    st.pad = jlimit (0, numPads - 1, d.description.toString().fromFirstOccurrenceOf ("slice:", false, false).getIntValue());
-    p.setStep (pat, index, st);
-    p.setStepOn (pat, index, true);
-    ed.selectStep (index);
-}
-
-void StepStrip::showMenu()
-{
-    const int pat = ed.proc.currentPattern();
-    const auto st = ed.proc.getStep (pat, index);
-    auto d = ed.proc.getData();
-    PopupMenu m, sl;
-    m.setLookAndFeel (&ed.lnf);
-    for (int i = 0; d != nullptr && i < (int) d->slices.size(); ++i) sl.addItem (i + 1, "Slice " + String (i + 1), true, st.pad == i);
-    m.addSectionHeader ("STEP " + String (index + 1));
-    m.addSubMenu ("Slice", sl, sl.getNumItems() > 0);
-    m.addItem (100, "Reverse", true, st.rev);
-    m.addSeparator();
-    m.addSectionHeader ("REPEATS");
-    for (int i = 1; i <= 4; ++i) m.addItem (100 + i, i == 1 ? String ("Once") : String (i) + "x", true, st.ratchet == i);
-    m.showMenuAsync (PopupMenu::Options().withMousePosition(), [safe = Component::SafePointer<StepStrip> (this), pat] (int r)
-    {
-        if (safe == nullptr || r <= 0) return;
-        auto& p = safe->ed.proc;
-        p.pushPatternUndo();
-        auto s = p.getStep (pat, safe->index);
-        if (r == 100) s.rev = ! s.rev;
-        else if (r > 100) s.ratchet = r - 100;
-        else s.pad = r - 1;
-        p.setStep (pat, safe->index, s);
-    });
-}
-
-//==============================================================================
-void KickView::paint (Graphics& g)
-{
-    const auto& T = ed.T();
-    auto raw = [this] (const char* id) { return ed.proc.apvts.getRawParameterValue (id)->load(); };
-    const bool on = raw ("k_on") > 0.5f;
-    const int now = ed.proc.shownKick.load();
-    const float w = (float) getWidth() / 16.0f, h = (float) getHeight();
-    for (int s = 0; s < 16; ++s)
-    {
-        auto r = Rectangle<float> ((float) s * w + 1.5f, 0.0f, w - 3.0f, h);
-        g.setColour (s % 4 == 0 ? T.inset.brighter (0.12f) : T.inset);
-        g.fillRoundedRectangle (r, 2.0f);
-        const float v = cq::kickLevel (roundToInt (raw ("k_pat")), s, 0, raw ("k_ghost"), 0);
-        if (v > 0.0f)
-        {
-            const bool hit = on && s == now;
-            g.setColour ((hit ? T.acc : T.blue).withAlpha (on ? (hit ? 1.0f : 0.75f) : 0.28f));
-            g.fillRoundedRectangle (r.withTrimmedTop (h * (1.0f - v)), 2.0f);
-        }
-        g.setColour (on && s == now ? T.acc : T.cardBorder);
-        g.drawRoundedRectangle (r, 2.0f, 1.0f);
-    }
-}
-
-//==============================================================================
 void DragExportButton::mouseDrag (const MouseEvent& e)
 {
     if (started || e.getDistanceFromDragStart() < 6) return;
@@ -539,10 +278,21 @@ float WaveView::sampleToX (double s) const
     if (viewLen <= 0.0) return 0.0f;
     return (float) ((s - viewStart) / viewLen * getWidth());
 }
-float WaveView::tabWidth (int num, bool locked) const
+float WaveView::tabWidth (int num, bool withLock) const
 {
-    const float tw = GlyphArrangement::getStringWidth (ed.lnf.F (9.0f), String (num)) + 6.0f;
-    return locked ? tw + 8.0f : tw;
+    const float tw = jmax (18.0f, GlyphArrangement::getStringWidth (ed.lnf.F (10.5f), String (num)) + 10.0f);
+    return withLock ? tw + 12.0f : tw;
+}
+
+bool WaveView::lockHit (int index, Point<float> p) const
+{
+    if (! isPositiveAndBelow (index, (int) mk.size()) || ! ed.proc.isTransientMode() || p.y > laneH) return false;
+    const auto& m = mk[(size_t) index];
+    if (! m.active || m.pos <= 0) return false;
+    int num = 0;
+    for (int i = 0; i <= index; ++i) if (mk[(size_t) i].active) ++num;
+    const float x = sampleToX (m.pos), tw = tabWidth (num, true);
+    return p.x >= x + 2.0f + tw - 13.0f && p.x <= x + 2.0f + tw + 1.0f;
 }
 
 int WaveView::markerAt (Point<float> p) const
@@ -559,7 +309,7 @@ int WaveView::markerAt (Point<float> p) const
             const auto& m = mk[(size_t) it->first];
             if (m.pos == 0 && ! tr) continue;
             const float x = sampleToX (m.pos);
-            if (p.x >= x - 4.0f && p.x <= x + 4.0f + tabWidth (it->second, m.locked && m.pos > 0)) return it->first;
+            if (p.x >= x - 4.0f && p.x <= x + 4.0f + tabWidth (it->second, tr && m.pos > 0)) return it->first;
         }
     }
     // 2. Linie
@@ -640,7 +390,9 @@ void WaveView::paint (Graphics& g)
     {
         const float x0 = sampleToX (sl[(size_t) sel]);
         const float x1 = sel + 1 < (int) sl.size() ? sampleToX (sl[(size_t) sel + 1]) : sampleToX (len);
-        g.setColour (T.acc.withAlpha (0.12f));
+        Colour col = T.acc;
+        for (int p = 0; p < 16; ++p) if (data->padSlice[(size_t) p] == sel) { col = padColour (T, p); break; }
+        g.setColour (col.withAlpha (0.14f));
         g.fillRect (jmax (0.0f, x0), 0.0f, jmin ((float) w, x1) - jmax (0.0f, x0), (float) h);
     }
     const float mid = (float) h * 0.5f, amp = (float) h * 0.46f;
@@ -710,19 +462,36 @@ void WaveView::paint (Graphics& g)
         const auto& m = mk[(size_t) i];
         if (! m.active) continue;
         const int num = ++activeIdx;
+        g.setFont (ed.lnf.F (10.5f));
         const float x = sampleToX (m.pos);
         if (x < -40.0f || x > (float) w + 2.0f) continue;
         const bool goner = i == dragMarker && dragOut;   // wird beim Loslassen geloescht
-        g.setColour (goner ? T.textDim.withAlpha (0.4f) : T.acc);
+        // Farbe des Pads, das diese Slice spielt
+        Colour col = T.acc;
+        for (int p = 0; p < 16; ++p) if (data->padSlice[(size_t) p] == num - 1) { col = padColour (T, p); break; }
+        g.setColour (goner ? T.textDim.withAlpha (0.4f) : col);
         g.fillRect (x, 0.0f, i == dragMarker ? 2.0f : 1.5f, (float) h);
         const String n (num);
-        const bool lockIcon = m.locked && m.pos > 0;
+        const bool lockIcon = ed.proc.isTransientMode() && m.pos > 0;
         const float tw = tabWidth (num, lockIcon);
-        g.fillRoundedRectangle (x + 2.0f, 2.0f, tw, 12.0f, 2.0f);
+        g.fillRoundedRectangle (x + 1.0f, 2.0f, tw, tabH, 3.0f);
         g.setColour (T.inset);
-        g.drawText (n, (int) x + 2, 2, (int) tw - (lockIcon ? 8 : 0), 12, Justification::centred, false);
+        g.setFont (ed.lnf.F (10.5f));
+        g.drawText (n, (int) x + 1, 2, (int) tw - (lockIcon ? 12 : 0), (int) tabH, Justification::centred, false);
         if (lockIcon)
-            drawPadlock (g, x + 2.0f + tw - 9.0f, 4.0f, T.inset);
+        {
+            // Schloss: zu = gesperrt, offen und blass = frei (Klick schaltet um)
+            const float lx = x + 1.0f + tw - 11.0f, ly = 5.0f;
+            if (m.locked) drawPadlock (g, lx, ly, T.inset);
+            else
+            {
+                g.setColour (T.inset.withAlpha (0.55f));
+                Path sh;
+                sh.addCentredArc (lx + 3.0f, ly + 1.6f, 1.9f, 2.2f, 0.0f, -MathConstants<float>::halfPi, MathConstants<float>::halfPi, true);
+                g.strokePath (sh, PathStrokeType (1.1f));
+                g.fillRoundedRectangle (lx, ly + 3.4f, 6.0f, 4.6f, 0.8f);
+            }
+        }
     }
 
     // Uebersicht beim Zoomen: ganzer Loop unten, heller Bereich = sichtbarer Ausschnitt
@@ -794,7 +563,7 @@ void WaveView::mouseDown (const MouseEvent& e)
     }
     if (hit >= 0)
     {
-        if (e.mods.isCommandDown())   // Cmd-Klick: Schloss an/aus
+        if (e.mods.isCommandDown() || lockHit (hit, e.position))   // Schloss im Schild oder Cmd-Klick: sperren / entsperren
         {
             if (ed.proc.isTransientMode() && mk[(size_t) hit].pos > 0)
                 ed.proc.setMarkerLocked (mk[(size_t) hit].pos, ! mk[(size_t) hit].locked);
@@ -964,18 +733,328 @@ void WaveView::showViewMenu (float x)
 }
 
 //==============================================================================
+Colour padColour (const ChopperColours::Theme& T, int pad)
+{
+    switch (jlimit (0, 15, pad) / 4)
+    {
+        case 0:  return T.acc;                                     // 1-4
+        case 1:  return T.blue;                                    // 5-8
+        case 2:  return Colour (0xffe6c84a);                       // 9-12
+        default: return Colour (0xffb58cf2);                       // 13-16
+    }
+}
+
+//==============================================================================
+// Pads: 4 x 4, oben links Pad 1
+Rectangle<float> PadGrid::padRect (int pad) const
+{
+    const float gap = 8.0f;
+    const float w = ((float) getWidth() - 3.0f * gap) / 4.0f, h = ((float) getHeight() - 3.0f * gap) / 4.0f;
+    return { (float) (pad % 4) * (w + gap), (float) (pad / 4) * (h + gap), w, h };
+}
+
+int PadGrid::padAt (Point<int> p) const
+{
+    for (int i = 0; i < 16; ++i) if (padRect (i).contains (p.toFloat())) return i;
+    return -1;
+}
+
+void PadGrid::paint (Graphics& g)
+{
+    const auto& T = ed.T();
+    auto d = ed.proc.getData();
+    const int sel = ed.selectedPad();
+    for (int i = 0; i < 16; ++i)
+    {
+        const auto r = padRect (i);
+        const Colour col = padColour (T, i);
+        const int slice = d != nullptr ? d->sliceFor (i) : -1;
+        const bool has = slice >= 0;
+        g.setColour (T.inset);
+        g.fillRoundedRectangle (r, 5.0f);
+        if (glow[(size_t) i] > 0.01f)
+        {
+            g.setColour (col.withAlpha (0.45f * glow[(size_t) i]));
+            g.fillRoundedRectangle (r, 5.0f);
+        }
+        // Farbstreifen links
+        g.setColour (col.withAlpha (has ? 0.9f : 0.3f));
+        g.fillRoundedRectangle (r.withWidth (4.0f), 2.0f);
+        g.setColour (i == sel ? col : (i == hoverPad ? T.text : T.cardBorder));
+        g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, i == sel ? 1.8f : 1.0f);
+        g.setFont (ed.lnf.F (10.0f));
+        g.setColour (T.textDim);
+        g.drawText (String (i + 1), r.reduced (10.0f, 5.0f), Justification::topLeft, false);
+        g.drawText (MidiMessage::getMidiNoteName (firstNote + i, true, true, 3), r.reduced (8.0f, 5.0f), Justification::topRight, false);
+        g.setFont (ed.lnf.F (17.0f));
+        g.setColour (has ? col : T.textDim.withAlpha (0.4f));
+        g.drawText (has ? "S" + String (slice + 1) : String ("-"), r.withTrimmedTop (8.0f), Justification::centred, false);
+    }
+}
+
+void PadGrid::mouseDown (const MouseEvent& e)
+{
+    pressPad = padAt (e.getPosition());
+    dragged = false;
+    if (pressPad < 0) return;
+    ed.selectPad (pressPad);
+    ed.proc.triggerPad (pressPad, 0.9f);
+}
+
+void PadGrid::mouseDrag (const MouseEvent& e)
+{
+    // ganz aus dem Pad hinaus ziehen: Slice als WAV in die DAW
+    if (pressPad < 0 || dragged || e.getDistanceFromDragStart() < 8 || padRect (pressPad).contains (e.position)) return;
+    dragged = true;
+    auto d = ed.proc.getData();
+    if (d == nullptr || d->sliceFor (pressPad) < 0) return;
+    auto f = ed.proc.exportSlice (d->sliceFor (pressPad));
+    if (f.existsAsFile()) DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+}
+
+void PadGrid::mouseUp (const MouseEvent&) { pressPad = -1; }
+
+void PadGrid::itemDropped (const SourceDetails& sd)
+{
+    const int pad = padAt (sd.localPosition);
+    hoverPad = -1;
+    const int slice = sd.description.toString().fromFirstOccurrenceOf ("slice:", false, false).getIntValue();
+    if (pad >= 0)
+    {
+        ed.proc.assignSliceToPad (slice, pad);
+        ed.selectPad (pad);
+    }
+    ed.refreshAll();
+}
+
+//==============================================================================
+// Grid
+int StepGrid::stepAt (float x) const
+{
+    for (int s = 0; s < 16; ++s)
+    {
+        const auto r = cellRect (0, s);
+        if (x < r.getRight() + 2.0f) return x >= r.getX() - 3.0f ? s : -1;
+    }
+    return -1;
+}
+
+Rectangle<float> StepGrid::cellRect (int pad, int step) const
+{
+    const float x0 = (float) labelW + 8.0f, gapBeat = 8.0f, gap = 3.0f;
+    const float w = ((float) getWidth() - x0 - 3.0f * gapBeat - 12.0f * gap) / 16.0f;
+    const float x = x0 + (float) step * (w + gap) + (float) (step / 4) * (gapBeat - gap);
+    return { x, (float) pad * rowH() + 2.0f, w, rowH() - 4.0f };
+}
+
+Rectangle<float> StepGrid::diceRect (int pad) const
+{
+    return { (float) labelW - 22.0f, (float) pad * rowH() + (rowH() - 16.0f) * 0.5f, 18.0f, 16.0f };
+}
+
+void StepGrid::paint (Graphics& g)
+{
+    const auto& T = ed.T();
+    const int pat = ed.proc.currentPattern();
+    const auto p = ed.proc.getPattern (pat);
+    const int len = roundToInt (ed.proc.apvts.getRawParameterValue (patId (pat, "len"))->load());
+    const int now = ed.proc.shownStep.load();
+    const int sel = ed.selectedPad();
+    auto d = ed.proc.getData();
+    // laufender Step: Spalte hell hinterlegen
+    if (now >= 0)
+    {
+        const auto c = cellRect (0, now);
+        g.setColour (T.text.withAlpha (0.06f));
+        g.fillRoundedRectangle (c.getX() - 2.0f, 0.0f, c.getWidth() + 4.0f, (float) getHeight(), 3.0f);
+    }
+    for (int pad = 0; pad < 16; ++pad)
+    {
+        const Colour col = padColour (T, pad);
+        const float y = (float) pad * rowH();
+        const bool has = d != nullptr && d->sliceFor (pad) >= 0;
+        if (pad == sel)
+        {
+            g.setColour (col.withAlpha (0.08f));
+            g.fillRoundedRectangle (0.0f, y + 1.0f, (float) getWidth(), rowH() - 2.0f, 3.0f);
+        }
+        // Zeilenname: Farbe, Nummer, Slice, Wuerfel
+        g.setColour (col.withAlpha (has ? 1.0f : 0.35f));
+        g.fillRoundedRectangle (2.0f, y + 4.0f, 4.0f, rowH() - 8.0f, 2.0f);
+        g.setFont (ed.lnf.F (11.0f));
+        g.setColour (pad == sel ? T.text : T.textDim);
+        g.drawText (String (pad + 1), Rectangle<float> (12.0f, y, 22.0f, rowH()), Justification::centredLeft, false);
+        if (has)
+        {
+            g.setColour (col.withAlpha (pad == sel ? 1.0f : 0.75f));
+            g.drawText ("S" + String (d->sliceFor (pad) + 1), Rectangle<float> (36.0f, y, 50.0f, rowH()), Justification::centredLeft, false);
+        }
+        const auto dr = diceRect (pad);
+        g.setColour (hoverRow == pad ? T.text : T.textDim.withAlpha (0.5f));
+        g.drawRoundedRectangle (dr.reduced (1.5f), 2.5f, 1.0f);
+        for (auto [dx, dy] : { std::pair<float, float> { -3.0f, -3.0f }, { 3.0f, 3.0f }, { 0.0f, 0.0f }, { 3.0f, -3.0f }, { -3.0f, 3.0f } })
+            g.fillEllipse (dr.getCentreX() + dx * 0.85f - 1.0f, dr.getCentreY() + dy * 0.75f - 1.0f, 2.0f, 2.0f);
+
+        for (int st = 0; st < 16; ++st)
+        {
+            const auto r = cellRect (pad, st);
+            const auto& c = cq::cell (p, pad, st);
+            const bool beyond = st >= len;
+            g.setColour ((st / 4) % 2 == 0 ? T.inset : T.inset.brighter (0.06f));
+            g.fillRoundedRectangle (r, 3.0f);
+            if (c.on)
+            {
+                float f = (float) c.vel / 127.0f;
+                if (mode == kChance) f = (float) c.chance / 100.0f;
+                if (mode == kRatchet) f = 1.0f;
+                const auto fr = r.withTrimmedTop (r.getHeight() * (1.0f - jmax (0.18f, f)));
+                g.setColour (col.withAlpha (beyond ? 0.25f : (st == now ? 1.0f : 0.85f)));
+                g.fillRoundedRectangle (fr, 3.0f);
+                if (c.ratchet > 1)
+                {
+                    g.setColour (T.inset);
+                    for (int k = 1; k < c.ratchet; ++k)
+                        g.fillRect (r.getX() + r.getWidth() * (float) k / (float) c.ratchet - 1.0f, fr.getY(), 2.0f, fr.getHeight());
+                }
+                if (c.chance < 100)
+                {
+                    if (mode == kChance)
+                    {
+                        g.setColour (T.text);
+                        g.setFont (ed.lnf.F (9.0f));
+                        g.drawText (String (c.chance) + "%", r.reduced (4.0f, 0.0f), Justification::centredLeft, false);
+                    }
+                    else   // Punkt oben rechts: spielt nicht immer
+                    {
+                        g.setColour (T.text.withAlpha (0.8f));
+                        g.fillEllipse (r.getRight() - 6.0f, r.getY() + 2.0f, 4.0f, 4.0f);
+                    }
+                }
+            }
+            if (beyond)
+            {
+                g.setColour (T.bgBottom.withAlpha (0.45f));
+                g.fillRoundedRectangle (r, 3.0f);
+            }
+        }
+    }
+}
+
+void StepGrid::mouseMove (const MouseEvent& e)
+{
+    const int r = e.position.x < (float) labelW ? rowAt (e.position.y) : -1;
+    if (r != hoverRow) { hoverRow = r; repaint(); }
+}
+
+void StepGrid::mouseDown (const MouseEvent& e)
+{
+    auto& proc = ed.proc;
+    const int pat = proc.currentPattern();
+    const int pad = rowAt (e.position.y);
+    editing = painting = false;
+    if (e.position.x < (float) labelW)
+    {
+        // Zeilenname: anhoeren und waehlen. Wuerfel: neue Zeile. Rechtsklick: Menue
+        ed.selectPad (pad);
+        if (e.mods.isPopupMenu())
+        {
+            PopupMenu m;
+            m.setLookAndFeel (&ed.lnf);
+            m.addSectionHeader ("PAD " + String (pad + 1));
+            m.addItem (1, "Random row");
+            m.addItem (2, "Clear row");
+            m.showMenuAsync (PopupMenu::Options(), [safe = Component::SafePointer<StepGrid> (this), pad] (int r)
+            {
+                if (safe == nullptr) return;
+                if (r == 1) safe->ed.proc.randomRow (safe->ed.proc.currentPattern(), pad);
+                if (r == 2) safe->ed.proc.clearRow (safe->ed.proc.currentPattern(), pad);
+            });
+            return;
+        }
+        if (diceRect (pad).contains (e.position)) { proc.randomRow (pat, pad); return; }
+        proc.previewPad (pad);
+        return;
+    }
+    const int st = stepAt (e.position.x);
+    if (st < 0) return;
+    auto c = proc.getCell (pat, pad, st);
+    proc.pushPatternUndo();
+    dragPad = pad; dragStep = st;
+    touched.clear();
+    if (mode == kSteps || ! c.on)
+    {
+        // Schlaege setzen und loeschen, Ziehen malt weiter
+        painting = true;
+        paintOn = ! c.on;
+        c.on = paintOn;
+        if (paintOn && mode != kSteps) c = cq::Cell { true, 100, 100, 1 };
+        proc.setCell (pat, pad, st, c);
+        touched.push_back (pad * 16 + st);
+        if (paintOn) proc.previewPad (pad);
+    }
+    else if (mode == kRatchet)
+    {
+        c.ratchet = c.ratchet % 4 + 1;
+        proc.setCell (pat, pad, st, c);
+        ed.readout ("RATCHET", String (c.ratchet) + (c.ratchet == 1 ? " hit" : " hits"));
+    }
+    else
+    {
+        editing = true;
+        startVal = mode == kVelocity ? c.vel : c.chance;
+    }
+}
+
+void StepGrid::mouseDrag (const MouseEvent& e)
+{
+    auto& proc = ed.proc;
+    const int pat = proc.currentPattern();
+    if (painting)
+    {
+        const int pad = rowAt (e.position.y), st = stepAt (e.position.x);
+        if (st < 0 || pad != dragPad) return;   // nur in der eigenen Zeile malen
+        const int key = pad * 16 + st;
+        if (std::find (touched.begin(), touched.end(), key) != touched.end()) return;
+        touched.push_back (key);
+        auto c = proc.getCell (pat, pad, st);
+        if (c.on == paintOn) return;
+        c.on = paintOn;
+        proc.setCell (pat, pad, st, c);
+        return;
+    }
+    if (editing)
+    {
+        // nach oben mehr, nach unten weniger. Mit Cmd die ganze Zeile
+        auto c = proc.getCell (pat, dragPad, dragStep);
+        const int dy = -e.getDistanceFromDragStartY();
+        const int v = mode == kVelocity ? jlimit (1, 127, startVal + dy) : jlimit (0, 100, startVal + dy);
+        auto apply = [&] (int st)
+        {
+            auto x = proc.getCell (pat, dragPad, st);
+            if (! x.on) return;
+            if (mode == kVelocity) x.vel = v; else x.chance = v;
+            proc.setCell (pat, dragPad, st, x);
+        };
+        if (e.mods.isCommandDown()) for (int st = 0; st < 16; ++st) apply (st);
+        else apply (dragStep);
+        ignoreUnused (c);
+        ed.readout (mode == kVelocity ? "VELOCITY" : "CHANCE", mode == kVelocity ? String (v) : String (v) + " %");
+    }
+}
+
+void StepGrid::mouseUp (const MouseEvent&) { painting = editing = false; dragPad = dragStep = -1; }
+
+//==============================================================================
 ChopperEditor::ChopperEditor (ChopperProcessor& p)
     : AudioProcessorEditor (&p), proc (p),
       dragSlice ("DRAG SLICE", [this] { return proc.exportSlice (selectedSlice()); }),
       dragTake ("DRAG TAKE", [this] { return proc.exportTake(); }),
       dragSeq ("DRAG LOOP", [this] { return proc.exportSequence (false); }),
-      dragSeqKick ("DRAG + KICK", [this] { return proc.exportSequence (true); }),
       dragSeqMidi ("DRAG MIDI", [this] { return proc.exportSequenceMidi(); })
 {
     setLookAndFeel (&lnf);
     addAndMakeVisible (content);
 
-    // Kopfzeile
     menuBtn.onClick = [this] { showSettings(); };
     content.addAndMakeVisible (menuBtn);
 
@@ -985,67 +1064,86 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     barsSeg = std::make_unique<Segmented> (P ("bars"), StringArray { "1", "2", "4", "8" });
     slicesSeg = std::make_unique<Segmented> (P ("slices"), StringArray { "4", "8", "16" });
     sensKnob = std::make_unique<ParamKnob> (*this, "SENSITIVITY", false, true);
+    sensKnob->bind (P ("sens"));
     snapLed = std::make_unique<LedButton> (*this, P ("snap"), "SNAP");
-    for (Component* c : std::initializer_list<Component*> { modeSeg.get(), barsSeg.get(), slicesSeg.get(), sensKnob.get(), snapLed.get() })
-        content.addAndMakeVisible (c);
-
-    dragSlice.setTooltip ("Drag the selected slice as WAV into your DAW");
-    dragTake.setTooltip ("Drag the last bars you heard (fader moves and sends included) as WAV");
-    content.addAndMakeVisible (dragSlice);
-    content.addAndMakeVisible (dragTake);
     gateLed = std::make_unique<LedButton> (*this, P ("gate"), "GATE");
-    content.addAndMakeVisible (*gateLed);
     bounceLed = std::make_unique<LedButton> (*this, P ("bounce"), "BOUNCE");
-    content.addAndMakeVisible (*bounceLed);
     monoLed = std::make_unique<LedButton> (*this, P ("mono"), "MONO");
-    content.addAndMakeVisible (*monoLed);
+    for (Component* c : std::initializer_list<Component*> { modeSeg.get(), barsSeg.get(), slicesSeg.get(), sensKnob.get(), snapLed.get(),
+                                                            gateLed.get(), bounceLed.get(), monoLed.get(), &dragSlice, &dragTake, &split2, &split4 })
+        content.addAndMakeVisible (c);
+    dragSlice.setTooltip ("Drag the selected slice as WAV into your DAW");
+    dragTake.setTooltip ("Drag the last bars you heard as WAV");
+    auto doSplit = [this] (int parts)
+    {
+        if (! proc.splitSlice (selectedSlice(), parts)) readout ("SPLIT", "not possible (max. 16 slices)");
+        refreshAll();
+    };
+    split2.onClick = [doSplit] { doSplit (2); };
+    split4.onClick = [doSplit] { doSplit (4); };
+    split2.setTooltip ("Cut the selected slice into 2 equal parts");
+    split4.setTooltip ("Cut the selected slice into 4 equal parts");
 
-    // Mixer
-    resetBtn.onClick = [this] { doReset(); };
-    content.addAndMakeVisible (resetBtn);
-    snapBtn.onClick = [this] { showSnapMenu(); };
-    snapBtn.setTooltip ("Grooves and your own mixer snapshots. Also on MIDI notes from C3");
-    content.addAndMakeVisible (snapBtn);
-    depthKnob = std::make_unique<ParamKnob> (*this, "DEPTH", true, true);
-    depthKnob->side = true;
-    depthKnob->bind (P ("gr_depth"));
-    content.addAndMakeVisible (*depthKnob);
-    for (int i = 0; i < numPads; ++i)
-        content.addAndMakeVisible (strips.add (new StepStrip (*this, i)));
+    // Pads und Panel
+    content.addAndMakeVisible (pads);
+    auto padKnob = [this] (std::unique_ptr<ParamKnob>& k, const char* label, bool ring)
+    {
+        k = std::make_unique<ParamKnob> (*this, label, true, ring);
+        content.addAndMakeVisible (*k);
+    };
+    padKnob (pPitch, "PITCH", true);   padKnob (pLevel, "LEVEL", false); padKnob (pPan, "PAN", true);
+    padKnob (pFilter, "FILTER", true); padKnob (pAttack, "ATTACK", false); padKnob (pDecay, "DECAY", false);
+    padKnob (pDelay, "DELAY", false);  padKnob (pRoom, "ROOM", false);
+    pFilter->slider.setTooltip ("Left: low-pass, right: high-pass");
+    pDecay->slider.setTooltip ("How long the slice sounds. FULL: the whole slice");
+    revBtn.setTooltip ("Plays this pad's slice backwards");
+    revBtn.onClick = [this]
+    {
+        if (auto* p = P (ch (selectedPad(), "rev"))) revAtt->setValueAsCompleteGesture (p->getValue() > 0.5f ? 0.0f : 1.0f);
+    };
+    chokePop.setTooltip ("Pads in the same group cut each other off");
+    content.addAndMakeVisible (revBtn);
+    content.addAndMakeVisible (chokePop);
 
     // Effekte
-    trOn = std::make_unique<LedButton> (*this, P ("tr_on"), "ON");
-    clOn = std::make_unique<LedButton> (*this, P ("cl_on"), "ON");
-    clMode = std::make_unique<Segmented> (P ("cl_hard"), StringArray { "SOFT", "HARD" });
     auto knob = [this] (std::unique_ptr<ParamKnob>& k, const char* id, const char* label, bool ring)
     {
         k = std::make_unique<ParamKnob> (*this, label, true, ring);
         k->bind (P (id));
         content.addAndMakeVisible (*k);
     };
-    knob (trAtt, "tr_att", "ATTACK", true);   knob (trSus, "tr_sus", "SUSTAIN", true);
     knob (dlTime, "dl_time", "TIME", false);  knob (dlFb, "dl_fb", "FEEDBK", false);
     knob (dlTone, "dl_tone", "TONE", true);   knob (dlRet, "dl_ret", "RETURN", false);
     knob (rmSize, "rm_size", "SIZE", false);  knob (rmDecay, "rm_decay", "DECAY", false);
     knob (rmTone, "rm_tone", "TONE", true);   knob (rmRet, "rm_ret", "RETURN", false);
-    knob (dlAll, "dl_all", "ALL", false);     knob (rmAll, "rm_all", "ALL", false);
-    dlAll->slider.setTooltip ("Sends every slice to the delay, on top of the sends in the strips");
-    rmAll->slider.setTooltip ("Sends every slice to the room, on top of the sends in the strips");
+    knob (dlAll, "dl_all", "ALL PADS", false); knob (rmAll, "rm_all", "ALL PADS", false);
+    dlAll->slider.setTooltip ("Sends every pad to the delay, on top of each pad's own send");
+    rmAll->slider.setTooltip ("Sends every pad to the room, on top of each pad's own send");
     knob (clDrive, "cl_drive", "DRIVE", false);
-    knob (clMix, "cl_mix", "MIX", false);
-    knob (outGain, "out", "GAIN", false);
-    sensKnob->bind (P ("sens"));
-    for (Component* c : std::initializer_list<Component*> { trOn.get(), clOn.get(), clMode.get(), &dlPreset, &rmPreset })
-        content.addAndMakeVisible (c);
+    knob (outGain, "out", "LEVEL", false);
+    content.addAndMakeVisible (dlPreset);
+    content.addAndMakeVisible (rmPreset);
     dlPreset.onClick = [this] { showPresetMenu (true); };
     rmPreset.onClick = [this] { showPresetMenu (false); };
     dlPreset.setButtonText (delayPresets()[(size_t) jlimit (0, 4, proc.uiDelayPreset)].name);
     rmPreset.setButtonText (roomPresets()[(size_t) jlimit (0, 4, proc.uiRoomPreset)].name);
 
     // Sequencer
+    content.addAndMakeVisible (grid);
+    const char* modes[] = { "STEPS", "VELOCITY", "CHANCE", "RATCHET" };
+    const char* modeTips[] = { "Click or drag along a row: hits on and off",
+                               "Drag a hit up or down: how loud. Cmd-drag: the whole row",
+                               "Drag a hit up or down: how often it plays. Cmd-drag: the whole row",
+                               "Click a hit: 1 to 4 hits in one step" };
+    for (int i = 0; i < 4; ++i)
+    {
+        auto* b = modeBtns.add (new TextButton (modes[i]));
+        b->setTooltip (modeTips[i]);
+        b->onClick = [this, i] { setGridMode (i); };
+        content.addAndMakeVisible (b);
+    }
     playBtn.onClick = [this] { proc.setPlay (! proc.isPlayOn()); updateSequencer(); };
     playBtn.setTooltip ("Runs the sequencer without the DAW. When the DAW plays, CHOPPER follows it");
-    trigSeg = std::make_unique<Segmented> (P ("seq_trig"), StringArray { "TRANSPORT", "KEYS" });
     for (int i = 0; i < cq::kPatterns; ++i)
     {
         auto* b = patBtns.add (new PatButton());
@@ -1055,42 +1153,12 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
         b->onMenu = [this, i] { showPatternMenu (i); };
         content.addAndMakeVisible (b);
     }
-    shiftL.onClick = [this] { proc.shiftPattern (proc.currentPattern(), -1); };
-    shiftR.onClick = [this] { proc.shiftPattern (proc.currentPattern(), 1); };
-    shiftL.setTooltip ("Shift the whole pattern one step earlier");
-    shiftR.setTooltip ("Shift the whole pattern one step later");
-    content.addAndMakeVisible (shiftL);
-    content.addAndMakeVisible (shiftR);
-    rerollBtn.onClick = [this] { proc.rerollPattern (proc.currentPattern()); };
-    rerollBtn.setTooltip ("New slices for every step that is not locked. Rhythm, mixer and settings stay");
-    rerollBtn.getProperties().set ("on", true);
-    unlockBtn.onClick = [this]
-    {
-        auto p = proc.getPattern (proc.currentPattern());
-        bool any = false;
-        for (auto& st : p) any = any || st.lock;
-        proc.setAllLocked (proc.currentPattern(), ! any);
-    };
-    unlockBtn.setTooltip ("Unlock all steps (or lock all when none is locked)");
-    content.addAndMakeVisible (rerollBtn);
-    content.addAndMakeVisible (unlockBtn);
-    auto doSplit = [this] (int parts)
-    {
-        if (! proc.splitSlice (selectedSlice(), parts))
-            readout ("SPLIT", "not possible (max. 16 slices)");
-        refreshAll();
-    };
-    split2.onClick = [doSplit] { doSplit (2); };
-    split4.onClick = [doSplit] { doSplit (4); };
-    split2.setTooltip ("Cut the selected slice into 2 equal parts");
-    split4.setTooltip ("Cut the selected slice into 4 equal parts");
-    content.addAndMakeVisible (split2);
-    content.addAndMakeVisible (split4);
     origBtn.onClick = [this] { proc.originalPattern (proc.currentPattern()); };
-    origBtn.setTooltip ("The loop in its own order, as a starting point");
-    chopBtn.onClick = [this] { proc.chopPattern (proc.currentPattern()); };
-    chopBtn.setTooltip ("New pattern from the loop. AMOUNT: how far away from the original, DENSITY: how many hits");
-    chopBtn.getProperties().set ("on", true);
+    origBtn.setTooltip ("The loop as it is: pad 1 to 16 in their place");
+    randBtn.onClick = [this] { proc.randomPattern (proc.currentPattern()); };
+    randBtn.setTooltip ("A new pattern from the pads. DENSITY: how busy");
+    randBtn.getProperties().set ("on", true);
+    clearBtn.onClick = [this] { proc.clearPattern (proc.currentPattern()); };
     patUndoBtn.onClick = [this] { proc.undoPattern(); };
     auto sideKnob = [this] (std::unique_ptr<ParamKnob>& k, const char* id, const char* label)
     {
@@ -1099,50 +1167,29 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
         k->bind (P (id));
         content.addAndMakeVisible (*k);
     };
-    sideKnob (amtKnob, "chop_amt", "AMOUNT");
     sideKnob (densKnob, "chop_dens", "DENSITY");
     sideKnob (swingKnob, "swing", "SWING");
     sideKnob (tempoKnob, "bpm", "TEMPO");
-    sideKnob (feelChance, "feel_chance", "CHANCE");
-    sideKnob (feelNudge, "feel_nudge", "NUDGE");
-    sideKnob (feelPitch, "feel_pitch", "RND PITCH");
-    sideKnob (feelTight, "feel_tight", "TIGHT");
-    feelChance->slider.setTooltip ("Lower: more steps drop out at random (the first step always plays)");
-    feelNudge->slider.setTooltip ("Moves every hit a little early or late, at random");
-    feelPitch->slider.setTooltip ("Every hit gets a random pitch up to this many semitones");
-    feelTight->slider.setTooltip ("Shortens all slices");
-    orderPop.bind (P ("order"), orderNames(), &lnf);
     xBarsPop.bind (P ("x_bars"), { "1 BAR", "2 BARS", "4 BARS", "8 BARS" }, &lnf);
     for (int i = 1; i <= cq::kSteps; ++i) lenBox.addItem (String (i), i);
-    dragSeq.setTooltip ("Drag the sequence, rendered through mixer and effects, as WAV - without kick");
-    dragSeqKick.setTooltip ("Drag the sequence together with the kick as WAV");
-    dragSeqMidi.setTooltip ("Drag the sequence as a MIDI clip for the pads (kick on B0 when it is on)");
-    for (Component* c : std::initializer_list<Component*> { &playBtn, trigSeg.get(), &origBtn, &chopBtn, &patUndoBtn,
-                                                            &ratePop, &lenBox, &orderPop, &xBarsPop, &dragSeq, &dragSeqKick, &dragSeqMidi })
-        content.addAndMakeVisible (c);
-    // Kick
-    kickLed = std::make_unique<LedButton> (*this, P ("k_on"), "ON");
-    kickPop.bind (P ("k_pat"), kickNames(), &lnf);
-    fillPop.bind (P ("k_fill"), { "NO FILL", "FILL / 4 BARS", "FILL / 8 BARS" }, &lnf);
-    knob (kTune, "k_tune", "TUNE", false);    knob (kDecay, "k_decay", "DECAY", false);
-    knob (kPunch, "k_punch", "PUNCH", false); knob (kClick, "k_click", "CLICK", false);
-    knob (kGhost, "k_ghost", "GHOSTS", true); knob (kLevel, "k_lvl", "LEVEL", false);
-    for (Component* c : std::initializer_list<Component*> { kickLed.get(), &kickPop, &fillPop, &kickView })
+    dragSeq.setTooltip ("Drag the pattern, through delay, room and out, as WAV");
+    dragSeqMidi.setTooltip ("Drag the pattern as MIDI: pad 1 on C1");
+    for (Component* c : std::initializer_list<Component*> { &playBtn, &origBtn, &randBtn, &clearBtn, &patUndoBtn,
+                                                            &ratePop, &lenBox, &xBarsPop, &dragSeq, &dragSeqMidi })
         content.addAndMakeVisible (c);
 
     applyTheme (roundToInt (proc.apvts.getRawParameterValue ("theme")->load()));
     layout();
-
+    setGridMode (0);
+    bindPadPanel();
     updateSequencer();
     browser = std::make_unique<LoopBrowser> (*this);
     addChildComponent (*browser);
     browseBtn.setTooltip ("Your loop folders: click to listen, double-click to load");
     browseBtn.onClick = [this] { showBrowser (! proc.uiBrowser); };
     content.addAndMakeVisible (browseBtn);
-    browseBtn.setBounds (headerR.getX() + 296, headerR.getY() + 9, 96, 26);
     showBrowser (proc.uiBrowser);
     refreshAll();
-    updateSnapButton();
     startTimerHz (30);
 }
 
@@ -1171,7 +1218,10 @@ void ChopperEditor::showBrowser (bool open)
     float s = getWidth() > 0 ? (float) getHeight() / (float) H : 0.8f;
     proc.uiBrowser = open;
     if (auto* disp = Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
         if (disp->userArea.getWidth() > 600) s = jmin (s, (float) disp->userArea.getWidth() * 0.98f / (float) fullW());
+        if (disp->userArea.getHeight() > 400) s = jmin (s, (float) disp->userArea.getHeight() * 0.92f / (float) H);
+    }
     s = jmax (0.5f, s);
     setResizable (true, true);
     getConstrainer()->setFixedAspectRatio ((double) fullW() / (double) H);
@@ -1188,102 +1238,127 @@ void ChopperEditor::showBrowser (bool open)
 void ChopperEditor::layout()
 {
     menuBtn.setBounds (headerR.getRight() - 16 - 30, headerR.getY() + 9, 30, 26);
+    browseBtn.setBounds (headerR.getX() + 296, headerR.getY() + 9, 96, 26);
+    playBtn.setBounds (headerR.getX() + 404, headerR.getY() + 9, 78, 26);
+    tempoKnob->setBounds (headerR.getX() + 496, headerR.getY() + 3, 100, 38);
 
     wave.setBounds (waveR);
     {
         const int x = sliceR.getX() + 14, y = sliceR.getY();
-        modeSeg->setBounds (x, y + 34, 170, 26);
-        snapLed->setBounds (x + 190, y + 34, 60, 26);
-        sensKnob->setBounds (x + 250, y + 24, 60, 58);
-        barsSeg->setBounds (x, y + 90, 150, 26);
-        slicesSeg->setBounds (x + 170, y + 90, 138, 26);
-        gateLed->setBounds (x, y + 128, 58, 22);
-        monoLed->setBounds (x + 60, y + 128, 60, 22);
-        bounceLed->setBounds (x + 122, y + 128, 76, 22);
-        split2.setBounds (x + 202, y + 126, 51, 24);
-        split4.setBounds (x + 257, y + 126, 51, 24);
-        dragSlice.setBounds (x, y + 160, 150, 28);
-        dragTake.setBounds (x + 158, y + 160, 150, 28);
+        modeSeg->setBounds (x, y + 30, 170, 26);
+        snapLed->setBounds (x + 182, y + 30, 60, 26);
+        sensKnob->setBounds (x + 276, y + 14, 60, 58);
+        barsSeg->setBounds (x, y + 80, 150, 24);
+        slicesSeg->setBounds (x + 170, y + 80, 166, 24);
+        gateLed->setBounds (x, y + 116, 58, 22);
+        monoLed->setBounds (x + 60, y + 116, 60, 22);
+        bounceLed->setBounds (x + 122, y + 116, 76, 22);
+        split2.setBounds (x + 210, y + 115, 61, 24);
+        split4.setBounds (x + 275, y + 115, 61, 24);
+        dragSlice.setBounds (x, y + 146, 166, 24);
+        dragTake.setBounds (x + 170, y + 146, 166, 24);
     }
 
-    auto fxRow = [] (int card, int slot) { auto c = fxCard (card); return Rectangle<int> (c.getX() + 14 + slot * 64, c.getY() + 46, 56, 70); };
+    pads.setBounds (padsR.getX() + 14, padsR.getY() + 22, padsR.getWidth() - 28, padsR.getHeight() - 36);
     {
-        auto c = fxCard (0);
-        trOn->setBounds (c.getX() + 14, c.getY() + 16, 60, 20);
-        trAtt->setBounds (fxRow (0, 0)); trSus->setBounds (fxRow (0, 1));
+        int x = panelR.getX() + 14;
+        for (auto* k : { pPitch.get(), pLevel.get(), pPan.get(), pFilter.get(), pAttack.get(), pDecay.get(), pDelay.get(), pRoom.get() })
+        { k->setBounds (x, panelR.getY() + 26, 76, 76); x += 90; }
+        revBtn.setBounds (panelR.getX() + 14, panelR.getY() + 128, 112, 26);
+        chokePop.setBounds (panelR.getX() + 14, panelR.getY() + 168, 112, 24);
     }
-    {
-        auto c = fxCard (1);
-        dlPreset.setBounds (c.getX() + 14, c.getY() + 16, 110, 20);
-        dlTime->setBounds (fxRow (1, 0)); dlFb->setBounds (fxRow (1, 1)); dlTone->setBounds (fxRow (1, 2)); dlRet->setBounds (fxRow (1, 3)); dlAll->setBounds (fxRow (1, 4));
-    }
-    {
-        auto c = fxCard (2);
-        rmPreset.setBounds (c.getX() + 14, c.getY() + 16, 110, 20);
-        rmSize->setBounds (fxRow (2, 0)); rmDecay->setBounds (fxRow (2, 1)); rmTone->setBounds (fxRow (2, 2)); rmRet->setBounds (fxRow (2, 3)); rmAll->setBounds (fxRow (2, 4));
-    }
-    {
-        auto c = fxCard (3);
-        clMode->setBounds (c.getX() + 14, c.getY() + 16, 110, 20);
-        clOn->setBounds (c.getX() + 132, c.getY() + 16, 44, 20);
-        clDrive->setBounds (fxRow (3, 0));
-        clMix->setBounds (fxRow (3, 1));
-    }
-    outGain->setBounds (fxRow (4, 0));
 
-    // Sequencer: zwei Zeilen, links nach rechts in der Reihenfolge der Arbeit
+    auto fxRow = [] (Rectangle<int> c, int slot) { return Rectangle<int> (c.getX() + 14 + slot * 70, c.getY() + 50, 62, 74); };
+    dlPreset.setBounds (delayR.getX() + 14, delayR.getY() + 18, 110, 22);
+    dlTime->setBounds (fxRow (delayR, 0)); dlFb->setBounds (fxRow (delayR, 1)); dlTone->setBounds (fxRow (delayR, 2));
+    dlRet->setBounds (fxRow (delayR, 3)); dlAll->setBounds (fxRow (delayR, 4));
+    rmPreset.setBounds (roomR.getX() + 14, roomR.getY() + 18, 110, 22);
+    rmSize->setBounds (fxRow (roomR, 0)); rmDecay->setBounds (fxRow (roomR, 1)); rmTone->setBounds (fxRow (roomR, 2));
+    rmRet->setBounds (fxRow (roomR, 3)); rmAll->setBounds (fxRow (roomR, 4));
+    clDrive->setBounds (fxRow (outR, 0).withY (outR.getY() + 24));
+    outGain->setBounds (fxRow (outR, 1).withY (outR.getY() + 24));
+
     {
-        const int y1 = seqR.getY() + 16, y2 = seqR.getY() + 52, sh = 26;
+        const int y1 = seqR.getY() + 16, y2 = seqR.getY() + 50, sh = 26;
         int x = seqR.getX() + 14;
         auto put = [&] (Component& c, int y, int w, int gap) { c.setBounds (x, y, w, sh); x += w + gap; };
-        put (playBtn, y1, 70, 10);
-        put (*trigSeg, y1, 150, 16);
+        for (auto* b : modeBtns) put (*b, y1, 86, 4);
+        x += 24;
         for (auto* b : patBtns) put (*b, y1, 38, 4);
-        x += 20;
+        x += 24;
         put (origBtn, y1, 92, 6);
-        put (chopBtn, y1, 104, 12);
-        amtKnob->setBounds (x, y1 - 5, 92, 36); x += 96;
-        densKnob->setBounds (x, y1 - 5, 92, 36); x += 96;
+        put (randBtn, y1, 92, 8);
+        densKnob->setBounds (x, y1 - 5, 96, 36); x += 104;
+        put (clearBtn, y1, 70, 6);
         put (patUndoBtn, y1, 62, 0);
-        int rx = seqR.getRight() - 14;
-        for (auto* b : { &dragSeqMidi, &dragSeqKick, &dragSeq }) { rx -= 88; b->setBounds (rx, y1, 88, sh); rx -= 6; }
 
         x = seqR.getX() + 14 + 38;
-        ratePop.setBounds (x, y2 + 2, 76, 22);   x += 76 + 56;
-        lenBox.setBounds (x, y2 + 2, 60, 22);    x += 60 + 58;
-        orderPop.setBounds (x, y2 + 2, 104, 22); x += 104 + 20;
-        swingKnob->setBounds (x, y2 - 5, 92, 36); x += 116;
-        snapBtn.setBounds (x, y2 + 1, 150, 24);  x += 160;
-        depthKnob->setBounds (x, y2 - 5, 90, 36); x += 100;
-        resetBtn.setBounds (x, y2, 104, sh);
-        shiftL.setBounds (x + 104 + 58, y2 + 1, 30, 24);
-        shiftR.setBounds (x + 104 + 92, y2 + 1, 30, 24);
-        xBarsPop.setBounds (seqR.getRight() - 14 - 92, y2 + 2, 92, 22);
-        const int y3 = seqR.getY() + 88;
-        x = seqR.getX() + 14 + 38;
-        for (auto* k : { feelChance.get(), feelNudge.get(), feelPitch.get(), feelTight.get() })
-        { k->setBounds (x, y3 - 5, 104, 36); x += 112; }
-        x += 20;
-        rerollBtn.setBounds (x, y3, 104, sh); x += 110;
-        unlockBtn.setBounds (x, y3, 104, sh);
+        ratePop.setBounds (x, y2 + 2, 76, 22);   x += 76 + 58;
+        lenBox.setBounds (x, y2 + 2, 60, 22);    x += 60 + 24;
+        swingKnob->setBounds (x, y2 - 5, 96, 36);
+        int rx = seqR.getRight() - 14;
+        for (auto* b : { &dragSeq, &dragSeqMidi }) { rx -= 96; b->setBounds (rx, y2, 96, sh); rx -= 6; }
+        rx -= 92;
+        xBarsPop.setBounds (rx, y2 + 2, 92, 22);
     }
-    for (int i = 0; i < strips.size(); ++i)
-        strips[i]->setBounds (stripX0 + i * stripStep, stripY, stripStep - 4, stripH);
-    // Kick
+    grid.setBounds (seqR.getX() + 14, seqR.getY() + 86, seqR.getWidth() - 28, seqR.getHeight() - 98);
+}
+
+void ChopperEditor::bindPadPanel()
+{
+    const int pad = selectedPad();
+    if (pad == boundPad) return;
+    boundPad = pad;
+    pPitch->bind (P (ch (pad, "pitch")));  pLevel->bind (P (ch (pad, "vol")));
+    pPan->bind (P (ch (pad, "pan")));      pFilter->bind (P (ch (pad, "color")));
+    pAttack->bind (P (ch (pad, "att")));   pDecay->bind (P (ch (pad, "dec")));
+    pDelay->bind (P (ch (pad, "dly")));    pRoom->bind (P (ch (pad, "rm")));
+    revAtt.reset();
+    revAtt = std::make_unique<ParameterAttachment> (*P (ch (pad, "rev")), [this] (float v)
     {
-        const int x = kickR.getX() + 14, y = kickR.getY() + 16, w = kickR.getWidth() - 28;
-        kickLed->setBounds (x, y, 44, 22);
-        kickPop.setBounds (x + 50, y, 166, 22);
-        fillPop.setBounds (x + 224, y, w - 224, 22);
-        kickView.setBounds (x, y + 32, w, 56);
-        int i = 0;
-        for (auto* k : { kTune.get(), kDecay.get(), kPunch.get(), kClick.get(), kGhost.get(), kLevel.get() })
-            k->setBounds (x + i++ * 58, y + 102, 56, 70);
-    }
-    tempoKnob->setBounds (headerR.getX() + 420, headerR.getY() + 3, 100, 38);
+        revBtn.getProperties().set ("on", v > 0.5f);
+        revBtn.repaint();
+        content.repaint (panelR);
+    });
+    revAtt->sendInitialUpdate();
+    chokePop.bind (P (ch (pad, "grp")), { "CHOKE OFF", "CHOKE 1", "CHOKE 2", "CHOKE 3", "CHOKE 4" }, &lnf);
+    content.repaint (panelR);
+}
+
+void ChopperEditor::selectPad (int pad)
+{
+    proc.uiSelectedPad = jlimit (0, 15, pad);
+    if (auto d = proc.getData()) if (d->sliceFor (pad) >= 0) selSlice = d->sliceFor (pad);
+    bindPadPanel();
+    pads.repaint();
+    grid.repaint();
+    wave.repaint();
+}
+
+void ChopperEditor::selectSlice (int s)
+{
+    selSlice = s;
+    // das Pad dieser Slice waehlen
+    if (auto d = proc.getData())
+        for (int p = 0; p < 16; ++p) if (d->padSlice[(size_t) p] == s) { proc.uiSelectedPad = p; bindPadPanel(); pads.repaint(); grid.repaint(); break; }
+    wave.repaint();
+}
+
+int ChopperEditor::selectedSlice() const
+{
+    auto d = proc.getData();
+    if (d == nullptr || d->slices.empty()) return 0;
+    return jlimit (0, (int) d->slices.size() - 1, selSlice);
 }
 
 //==============================================================================
+void ChopperEditor::setGridMode (int m)
+{
+    grid.mode = m;
+    for (int i = 0; i < modeBtns.size(); ++i) { modeBtns[i]->getProperties().set ("on", i == m); modeBtns[i]->repaint(); }
+    grid.repaint();
+}
+
 void ChopperEditor::setPattern (int p) { setParam ("seq_pat", (float) p); updateSequencer(); }
 
 void ChopperEditor::updateSequencer()
@@ -1296,7 +1371,7 @@ void ChopperEditor::updateSequencer()
         lenAtt.reset();
         lenAtt = std::make_unique<ComboBoxParameterAttachment> (*P (patId (pat, "len")), lenBox);
         for (int i = 0; i < patBtns.size(); ++i) { patBtns[i]->getProperties().set ("on", i == pat); patBtns[i]->repaint(); }
-        for (auto* z : strips) z->refresh();
+        grid.repaint();
     }
     const bool run = proc.isHostPlaying() || proc.isPlayOn();
     if ((bool) playBtn.getProperties().getWithDefault ("on", false) != run)
@@ -1308,18 +1383,8 @@ void ChopperEditor::updateSequencer()
     if (playBtn.getButtonText() != pt) playBtn.setButtonText (pt);
     if (patUndoBtn.isEnabled() != proc.canUndoPattern()) patUndoBtn.setEnabled (proc.canUndoPattern());
     if (tempoKnob->isVisible() == proc.hasHostTempo()) tempoKnob->setVisible (! proc.hasHostTempo());
-
     const int st = proc.shownStep.load(), v = proc.patVersion.load();
-    if (st != shownSeqStep || v != shownPatVersion) { shownSeqStep = st; shownPatVersion = v; for (auto* z : strips) z->refresh(); }
-    const int ks = proc.shownKick.load(), kh = proc.kickHits.load();
-    if (kh != shownKickHits) { shownKickHits = kh; kickGlow = 1.0f; content.repaint (kickR); }
-    else if (kickGlow > 0.0f) { kickGlow = kickGlow < 0.03f ? 0.0f : kickGlow * 0.8f; content.repaint (kickR); }
-    static const char* const kv[] = { "k_on", "k_pat", "k_ghost" };
-    float sig = 0.0f, mul = 1.0f;
-    for (auto* id : kv) { sig += mul * proc.apvts.getRawParameterValue (id)->load(); mul *= 10.0f; }
-    sig += 1000.0f * proc.apvts.getRawParameterValue (patId (pat, "len"))->load();
-    if (std::abs (sig - shownSig) > 1.0e-4f) { shownSig = sig; kickView.repaint(); for (auto* z : strips) z->refresh(); }
-    if (ks != shownKickStep) { shownKickStep = ks; kickView.repaint(); }
+    if (st != shownSeqStep || v != shownPatVersion) { shownSeqStep = st; shownPatVersion = v; grid.repaint(); }
 }
 
 void ChopperEditor::showPatternMenu (int p)
@@ -1380,7 +1445,7 @@ void ChopperEditor::showSettings()
     {
         if (safe == nullptr || r <= 0) return;
         if (r == 50) safe->proc.uiFoldTail = ! safe->proc.uiFoldTail;
-        else if (r == 60) { safe->proc.initAll(); safe->selSlice = 0; safe->undoMode = false; safe->refreshAll(); safe->repaint(); }
+        else if (r == 60) { safe->proc.initAll(); safe->selSlice = 0; safe->refreshAll(); safe->repaint(); }
         else safe->setParam ("theme", (float) (r - 1));
     });
 }
@@ -1425,151 +1490,10 @@ void ChopperEditor::showPresetMenu (bool delay)
     });
 }
 
-static const char* const chanParams[] = { "color", "dly", "rm", "gain", "vol", "grp", "pitch" };
-
-bool ChopperEditor::mixerAtDefaults()
-{
-    for (int c = 0; c < numPads; ++c)
-        for (auto* w : chanParams)
-            if (auto* p = P (ch (c, w)))
-                if (std::abs (p->getValue() - p->getDefaultValue()) > 1.0e-4f) return false;
-    return true;
-}
-
-void ChopperEditor::doReset()
-{
-    if (! undoMode)
-    {
-        resetSnapshot.clear();
-        for (int c = 0; c < numPads; ++c)
-            for (auto* w : chanParams)
-            {
-                auto* p = P (ch (c, w));
-                resetSnapshot.push_back (p->getValue());
-                p->beginChangeGesture(); p->setValueNotifyingHost (p->getDefaultValue()); p->endChangeGesture();
-            }
-        undoMode = true;
-    }
-    else
-    {
-        size_t k = 0;
-        for (int c = 0; c < numPads; ++c)
-            for (auto* w : chanParams)
-            {
-                auto* p = P (ch (c, w));
-                if (k < resetSnapshot.size())
-                {
-                    p->beginChangeGesture(); p->setValueNotifyingHost (resetSnapshot[k]); p->endChangeGesture();
-                }
-                ++k;
-            }
-        undoMode = false;
-    }
-    resetBtn.setButtonText (undoMode ? "UNDO RESET" : "RESET MIXER");
-    resetBtn.getProperties().set ("warn", undoMode);
-    resetBtn.repaint();
-}
-
-//==============================================================================
-void ChopperEditor::updateSnapButton()
-{
-    String t = "SNAPSHOTS";
-    auto l = proc.getSnapshots();
-    const int cs = proc.currentSnap.load();
-    if (l != nullptr && isPositiveAndBelow (cs, (int) l->size()))
-        t = (*l)[(size_t) cs].name + (proc.snapEdited.load() ? " *" : "");
-    if (t != snapText) { snapText = t; snapBtn.setButtonText (t); snapBtn.repaint(); }
-}
-
-void ChopperEditor::showSnapMenu()
-{
-    auto l = proc.getSnapshots();
-    if (l == nullptr) return;
-    PopupMenu m, del;
-    m.setLookAndFeel (&lnf);
-    const int cs = proc.currentSnap.load();
-    auto item = [&] (int i)
-    {
-        PopupMenu::Item it ((*l)[(size_t) i].name);
-        it.itemID = i + 1;
-        it.isTicked = i == cs;
-        it.shortcutKeyDescription = MidiMessage::getMidiNoteName (ChopperProcessor::snapFirstNote + i, true, true, 3);
-        m.addItem (it);
-    };
-    m.addSectionHeader ("GROOVES");
-    int i = 0;
-    for (; i < (int) l->size() && (*l)[(size_t) i].groove; ++i) item (i);
-    m.addSectionHeader ("MY SNAPSHOTS");
-    if (i == (int) l->size()) m.addItem (-1, "(none yet)", false);
-    for (; i < (int) l->size(); ++i)
-    {
-        item (i);
-        del.addItem (2000 + i, (*l)[(size_t) i].name);
-    }
-    m.addSeparator();
-    m.addItem (1000, "Save snapshot...");
-    m.addItem (1001, "Undo last snapshot", proc.canUndoSnapshot());
-    m.addSubMenu ("Delete snapshot", del, del.getNumItems() > 0);
-    m.addItem (1002, "Show snapshot folder");
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (snapBtn).withMinimumWidth (200),
-                     [safe = Component::SafePointer<ChopperEditor> (this), l] (int r)
-    {
-        if (safe == nullptr || r == 0) return;
-        auto& p = safe->proc;
-        if (r == 1000) safe->askSnapshotName();
-        else if (r == 1001) p.undoSnapshot();
-        else if (r == 1002) ChopperProcessor::snapshotDir().revealToUser();
-        else if (r >= 2000 && r - 2000 < (int) l->size()) p.deleteSnapshot ((*l)[(size_t) (r - 2000)].name);
-        else if (r >= 1 && r <= (int) l->size()) p.recallSnapshot (r - 1);
-        safe->updateSnapButton();
-    });
-}
-
-void ChopperEditor::askSnapshotName()
-{
-    auto* w = new AlertWindow ("Save snapshot", "Faders, gain, color, sends, mute groups, delay and room.", MessageBoxIconType::NoIcon, this);
-    w->setLookAndFeel (&lnf);
-    auto l = proc.getSnapshots();
-    int user = 0;
-    if (l != nullptr) for (auto& s : *l) if (! s.groove) ++user;
-    w->addTextEditor ("name", "My groove " + String (user + 1), "Name");
-    w->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
-    w->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
-    w->enterModalState (true, ModalCallbackFunction::create ([safe = Component::SafePointer<ChopperEditor> (this), w] (int r)
-    {
-        if (safe != nullptr && r == 1)
-        {
-            safe->proc.saveSnapshot (w->getTextEditorContents ("name"));
-            safe->updateSnapButton();
-        }
-    }), true);
-}
-
 void ChopperEditor::readout (const String& name, const String& value)
 {
     readName = name; readValue = value; readTimer = 45;
     content.repaint (displayR);
-}
-
-void ChopperEditor::selectStep (int step)
-{
-    proc.uiSelectedPad = step;
-    selSlice = proc.getStep (proc.currentPattern(), step).pad;
-    for (auto* z : strips) z->repaint();
-    wave.repaint();
-}
-
-void ChopperEditor::selectSlice (int s)
-{
-    selSlice = s;
-    wave.repaint();
-}
-
-int ChopperEditor::selectedSlice() const
-{
-    auto d = proc.getData();
-    if (d == nullptr || d->slices.empty()) return 0;
-    return jlimit (0, (int) d->slices.size() - 1, selSlice);
 }
 
 void ChopperEditor::openFileChooser()
@@ -1632,52 +1556,6 @@ void ChopperEditor::filesDropped (const StringArray& files, int, int)
         if (proc.loadFile (File (f), true)) { selSlice = 0; refreshAll(); return; }
 }
 
-void ChopperEditor::refreshAll()
-{
-    lastVersion = proc.dataVersion.load();
-    wave.refresh();
-    for (auto* z : strips) z->refresh();
-    if (browser != nullptr) browser->repaint();
-    content.repaint();
-}
-
-void ChopperEditor::timerCallback()
-{
-    const int th = roundToInt (proc.apvts.getRawParameterValue ("theme")->load());
-    if (th != themeIdx) applyTheme (th);
-    if (proc.dataVersion.load() != lastVersion) refreshAll();
-
-    for (int i = 0; i < numPads; ++i)
-    {
-        auto* z = strips[i];
-        const int h = proc.padHits[(size_t) i].load();
-        if (h != z->lastHits) { z->lastHits = h; z->glow = 1.0f; z->repaint(); }
-        else if (z->glow > 0.0f) { z->glow = z->glow < 0.02f ? 0.0f : z->glow * 0.84f; z->repaint(); }
-        auto& fs = z->vol->slider;   // Fader leuchtet mit
-        if (std::abs (z->glow - (float) fs.getProperties().getWithDefault ("glow", 0.0f)) > 0.005f) { fs.getProperties().set ("glow", z->glow); fs.repaint(); }
-    }
-    updateSnapButton();
-    updateSequencer();
-    if (undoMode && ! mixerAtDefaults())
-    {
-        undoMode = false;
-        resetBtn.setButtonText ("RESET MIXER");
-        resetBtn.getProperties().set ("warn", false);
-        resetBtn.repaint();
-    }
-    if (readTimer > 0 && --readTimer == 0) content.repaint (displayR);
-    if (dragTake.isEnabled() != proc.hasTake()) dragTake.setEnabled (proc.hasTake());
-
-    const float l = proc.outPeakL.load(), r = proc.outPeakR.load();
-    if (std::abs (l - meterL) > 0.001f || std::abs (r - meterR) > 0.001f)
-    {
-        meterL = l; meterR = r;
-        content.repaint (fxCard (4));
-    }
-    static int slow = 0;
-    if (++slow % 15 == 0) content.repaint (headerR);
-}
-
 //==============================================================================
 static void drawCard (Graphics& g, Rectangle<int> ri, const String& title, const ChopperColours::Theme& T, const ChopperLook& l, bool blue = false)
 {
@@ -1700,6 +1578,114 @@ static void drawCard (Graphics& g, Rectangle<int> ri, const String& title, const
     drawLed (g, Rectangle<float> (7.0f, 7.0f).withCentre ({ r.getX() + 21.5f, r.getY() }), true, blue ? T.blue : T.acc, T);
     g.setColour (T.text);
     g.drawText (title, Rectangle<float> (r.getX() + 29.0f, r.getY() - 7.0f, tw + 6.0f, 14.0f), Justification::centredLeft, false);
+}
+
+
+void ChopperEditor::refreshAll()
+{
+    lastVersion = proc.dataVersion.load();
+    wave.refresh();
+    pads.repaint();
+    grid.repaint();
+    if (browser != nullptr) browser->repaint();
+    content.repaint();
+}
+
+void ChopperEditor::timerCallback()
+{
+    const int th = roundToInt (proc.apvts.getRawParameterValue ("theme")->load());
+    if (th != themeIdx) applyTheme (th);
+    if (proc.dataVersion.load() != lastVersion) refreshAll();
+    if (boundPad != selectedPad()) bindPadPanel();
+
+    bool padsDirty = false;
+    for (int i = 0; i < numPads; ++i)
+    {
+        const int h = proc.padHits[(size_t) i].load();
+        auto& gl = pads.glow[(size_t) i];
+        if (h != pads.lastHits[(size_t) i]) { pads.lastHits[(size_t) i] = h; gl = 1.0f; padsDirty = true; }
+        else if (gl > 0.0f) { gl = gl < 0.02f ? 0.0f : gl * 0.82f; padsDirty = true; }
+    }
+    if (padsDirty) pads.repaint();
+    updateSequencer();
+    if (readTimer > 0 && --readTimer == 0) content.repaint (displayR);
+    if (dragTake.isEnabled() != proc.hasTake()) dragTake.setEnabled (proc.hasTake());
+
+    const float l = proc.outPeakL.load(), r = proc.outPeakR.load();
+    if (std::abs (l - meterL) > 0.001f || std::abs (r - meterR) > 0.001f)
+    {
+        meterL = l; meterR = r;
+        content.repaint (outR);
+    }
+    static int slow = 0;
+    if (++slow % 15 == 0) content.repaint (headerR);
+    // Bild des Pads folgt den Reglern
+    {
+        const int pad = selectedPad();
+        float sig = 0.0f;
+        for (auto* w : { "pitch", "att", "dec", "rev", "vol" }) sig = sig * 7.0f + proc.apvts.getRawParameterValue (ch (pad, w))->load();
+        sig += (float) proc.dataVersion.load() * 13.0f + (float) pad * 101.0f;
+        if (std::abs (sig - panelSig) > 1.0e-5f) { panelSig = sig; content.repaint (panelR); }
+    }
+}
+
+//==============================================================================
+void ChopperEditor::paintPadPanel (Graphics& g)
+{
+    const auto& T = this->T();
+    const int pad = selectedPad();
+    const Colour col = padColour (T, pad);
+    auto d = proc.getData();
+    const int slice = d != nullptr ? d->sliceFor (pad) : -1;
+    auto pic = Rectangle<float> ((float) panelR.getX() + 140.0f, (float) panelR.getY() + 120.0f, (float) panelR.getWidth() - 154.0f, 112.0f);
+    g.setColour (T.inset);
+    g.fillRoundedRectangle (pic, 4.0f);
+    g.setColour (T.cardBorder);
+    g.drawRoundedRectangle (pic, 4.0f, 1.0f);
+    g.setFont (lnf.F (10.0f));
+    g.setColour (T.textDim);
+    g.drawText ("CHOKE", Rectangle<int> (panelR.getX() + 14, panelR.getY() + 154, 112, 12), Justification::centredLeft, false);
+    if (slice < 0 || d->audio == nullptr)
+    {
+        g.drawText ("NO SLICE ON THIS PAD", pic, Justification::centred, false);
+        return;
+    }
+    const auto& a = *d->audio;
+    const int s0 = d->sliceStart (slice), s1 = jmin (d->sliceEnd (slice), a.getNumSamples());
+    const auto P2 = [this] (const String& id) { return proc.apvts.getRawParameterValue (id)->load(); };
+    const double ratio = std::exp2 ((double) P2 (ch (pad, "pitch")) / 12.0);
+    const double secs = (double) (s1 - s0) / d->sampleRate / ratio;
+    const float att = P2 (ch (pad, "att")) * 0.001f, dec = P2 (ch (pad, "dec"));
+    const bool full = dec >= 3.99f, rev = P2 (ch (pad, "rev")) > 0.5f;
+    const double shown = full ? secs : jmin (secs, (double) (att + dec));
+    auto in = pic.reduced (8.0f, 10.0f);
+    // Wellenform der Slice, so wie sie klingt (rueckwaerts gespiegelt)
+    const int w = (int) in.getWidth();
+    const float mid = in.getCentreY(), amp = in.getHeight() * 0.48f;
+    Path env;
+    for (int x = 0; x < w; ++x)
+    {
+        const double t0 = shown * x / w, t1 = shown * (x + 1) / w;
+        int a0 = s0 + (int) (t0 * ratio * d->sampleRate), a1 = s0 + (int) (t1 * ratio * d->sampleRate);
+        if (rev) { const int b0 = s1 - (a1 - s0), b1 = s1 - (a0 - s0); a0 = b0; a1 = b1; }
+        a0 = jlimit (s0, s1 - 1, a0); a1 = jlimit (a0 + 1, s1, a1);
+        float mx = 0.0f;
+        for (int s = a0; s < a1; s += jmax (1, (a1 - a0) / 64)) mx = jmax (mx, std::abs (a.getSample (0, s)) + std::abs (a.getSample (1, s)));
+        const float t = (float) (t0 + t1) * 0.5f;
+        float e = att > 0.0005f ? jmin (1.0f, t / att) : 1.0f;
+        if (! full && t > att) e *= std::exp (-6.9f * (t - att) / jmax (0.01f, dec));
+        const float v = jmin (1.0f, mx * 0.5f) * e;
+        g.setColour (col.withAlpha (0.75f));
+        g.fillRect ((float) in.getX() + x, mid - v * amp, 1.0f, jmax (1.0f, 2.0f * v * amp));
+        const float ey = mid - e * amp;
+        if (x == 0) env.startNewSubPath (in.getX(), ey); else env.lineTo (in.getX() + x, ey);
+    }
+    g.setColour (T.text.withAlpha (0.7f));
+    g.strokePath (env, PathStrokeType (1.2f));
+    g.setColour (T.textDim);
+    g.setFont (lnf.F (9.5f));
+    g.drawText ("SLICE " + String (slice + 1) + "  ·  " + String (roundToInt (secs * 1000.0)) + " MS" + (rev ? "  ·  REVERSE" : ""),
+                pic.reduced (8.0f, 4.0f), Justification::topRight, false);
 }
 
 void ChopperEditor::paintContent (Graphics& g)
@@ -1727,7 +1713,6 @@ void ChopperEditor::paintContent (Graphics& g)
         g.setFont (lnf.F (9.0f).withExtraKerningFactor (0.1f));
         g.drawText (String ("by Dani Koenig  v") + JucePlugin_VersionString,
                     Rectangle<float> (r.getX() + 30 + tw, r.getY() + 19, 200, 14), Justification::centredLeft, false);
-
         String bpm = proc.hasHostTempo() ? "HOST " + String (proc.getHostBpm(), 1) + " BPM" : String();
         if (proc.getData() != nullptr)
         {
@@ -1767,13 +1752,12 @@ void ChopperEditor::paintContent (Graphics& g)
         }
         if (d != nullptr)
         {
-            // Auswerfen
             auto xr = ejectRect().toFloat();
-            const bool over = isMouseOverEject;
-            g.setColour (over ? T.acc : T.textDim);
+            g.setColour (isMouseOverEject ? T.acc : T.textDim);
             const float k = 4.0f;
             g.drawLine (xr.getCentreX() - k, xr.getCentreY() - k, xr.getCentreX() + k, xr.getCentreY() + k, 1.6f);
             g.drawLine (xr.getCentreX() + k, xr.getCentreY() - k, xr.getCentreX() - k, xr.getCentreY() + k, 1.6f);
+            g.setColour (readTimer > 0 ? T.acc : T.textDim);
             g.drawText (info, row.withTrimmedRight (24.0f), Justification::centredRight, true);
         }
         else
@@ -1784,44 +1768,38 @@ void ChopperEditor::paintContent (Graphics& g)
     drawCard (g, sliceR, "SLICE", T, lnf);
     g.setColour (T.textDim);
     g.setFont (lnf.F (9.5f));
-    g.drawText ("MODE", sliceR.getX() + 14, sliceR.getY() + 16, 120, 12, Justification::centredLeft, false);
-    g.drawText ("BARS", sliceR.getX() + 14, sliceR.getY() + 74, 120, 12, Justification::centredLeft, false);
-    g.drawText ("SLICES", sliceR.getX() + 184, sliceR.getY() + 74, 120, 12, Justification::centredLeft, false);
+    g.drawText ("MODE", sliceR.getX() + 14, sliceR.getY() + 14, 120, 12, Justification::centredLeft, false);
+    g.drawText ("BARS", sliceR.getX() + 14, sliceR.getY() + 66, 120, 12, Justification::centredLeft, false);
+    g.drawText ("SLICES", sliceR.getX() + 184, sliceR.getY() + 66, 120, 12, Justification::centredLeft, false);
+
+    // Pads und Panel
+    drawCard (g, padsR, "PADS", T, lnf);
+    drawCard (g, panelR, "PAD " + String (selectedPad() + 1), T, lnf);
+    paintPadPanel (g);
 
     // Effekte
-    const char* fxTitles[] = { "TRANSIENT", "DELAY", "ROOM", "CLIPPER", "OUTPUT" };
-    for (int i = 0; i < 5; ++i) drawCard (g, fxCard (i), fxTitles[i], T, lnf);
+    drawCard (g, delayR, "DELAY", T, lnf);
+    drawCard (g, roomR, "ROOM", T, lnf);
+    drawCard (g, outR, "OUT", T, lnf);
+    {
+        g.setColour (T.textDim);
+        g.setFont (lnf.F (9.5f));
+        g.drawText ("SEND OF EACH PAD: PAD PANEL", delayR.getX() + 140, delayR.getY() + 18, 220, 22, Justification::centredRight, false);
+        g.drawText ("SEND OF EACH PAD: PAD PANEL", roomR.getX() + 140, roomR.getY() + 18, 220, 22, Justification::centredRight, false);
+    }
 
-    // Sequencer und Kick
+    // Sequencer
     drawCard (g, seqR, "SEQUENCER", T, lnf, true);
     {
         g.setColour (T.textDim);
         g.setFont (lnf.F (9.5f));
         auto lab = [&] (const char* t, const Component& c, int w) { g.drawText (t, c.getX() - w - 6, c.getY(), w, c.getHeight(), Justification::centredRight, false); };
-        lab ("FEEL", *feelChance, 32);
-        lab ("RATE", ratePop, 32); lab ("SHIFT", shiftL, 40); lab ("STEPS", lenBox, 44); lab ("ORDER", orderPop, 44); lab ("DRAG LENGTH", xBarsPop, 90);
-        const int x = seqR.getX() + 14;
-        auto row = [&] (const char* t, int y, int h) { g.drawText (t, x, stripY + y, 50, h, Justification::centredLeft, false); };
-        row ("SLICE", 4, StepStrip::sliceH - 4);
-        row ("ON", StepStrip::onY, 20);
-        row ("OCTAVE", StepStrip::octY, 20);
-        row ("OFFSET", StepStrip::offY, 20);
-        row ("FADE/LOCK", StepStrip::fadeY, 20);
-        const char* kn[] = { "COLOR", "DELAY", "ROOM", "GAIN", "PITCH" };
-        for (int i = 0; i < 5; ++i) row (kn[i], StepStrip::knobY + i * StepStrip::knobH, 42);
-        row ("VOLUME", StepStrip::knobY + 5 * StepStrip::knobH + 4, stripH - StepStrip::knobY - 5 * StepStrip::knobH - 10);
-    }
-    drawCard (g, kickR, "KICK", T, lnf);
-    if (kickGlow > 0.01f)
-    {
-        g.setColour (T.acc.withAlpha (0.5f * kickGlow));
-        g.drawRoundedRectangle (kickR.toFloat(), jmin (6.0f, T.radius), 1.6f);
+        lab ("RATE", ratePop, 32); lab ("STEPS", lenBox, 44); lab ("DRAG LENGTH", xBarsPop, 90);
     }
 
     // Ausgangsmeter
     {
-        auto c = fxCard (4);
-        auto m = Rectangle<float> ((float) c.getX() + 100.0f, (float) c.getY() + 22.0f, 200.0f, 92.0f);
+        auto m = Rectangle<float> ((float) outR.getX() + 34.0f, (float) outR.getY() + 120.0f, (float) outR.getWidth() - 62.0f, 92.0f);
         auto bar = [&] (float y, float peak)
         {
             auto r = Rectangle<float> (m.getX(), y, m.getWidth(), 10.0f);

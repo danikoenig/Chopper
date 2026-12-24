@@ -160,21 +160,20 @@ public:
     // Sequencer. Patterns liegen als atomare Steps, damit Oberflaeche und Audio-Thread sich nie blockieren
     static constexpr int kickNote = 35;         // B0 spielt die Kick
     static constexpr int patFirstNote = 52;     // E2..G2 = Pattern A..D
-    cq::Step getStep (int pat, int step) const { return cq::Step::unpack (seqSteps[(size_t) pat][(size_t) step].load()); }
-    void setStep (int pat, int step, const cq::Step& s);
-    void setStepOn (int pat, int step, bool on);   // ON / MUTE
-    void previewStep (int step) { previewStopRequest.store (false); previewStepRequest.store (step); }
+    cq::Cell getCell (int pat, int pad, int step) const { return cq::Cell::unpack (seqSteps[(size_t) pat][(size_t) (pad * cq::kSteps + step)].load()); }
+    void setCell (int pat, int pad, int step, const cq::Cell& c);
+    void previewPad (int pad) { previewStopRequest.store (false); previewStepRequest.store (pad); }
+    int usedPads() const;                       // Pads mit Slice
     cq::Pattern getPattern (int pat) const;
     int currentPattern() const { return juce::jlimit (0, cq::kPatterns - 1, juce::roundToInt (pSeqPat->load())); }
     void pushPatternUndo();                     // vor jeder Aenderung von Hand
     void undoPattern();
     bool canUndoPattern() const { return ! patUndo.empty(); }
     void originalPattern (int pat);             // Loop auf 16 Steps, RATE passend zu BARS
-    void chopPattern (int pat);                 // CHOP IT
+    void randomPattern (int pat);               // RANDOM mit DENSITY
+    void randomRow (int pat, int pad);          // Wuerfel einer Zeile
+    void clearRow (int pat, int pad);
     void clearPattern (int pat);
-    void shiftPattern (int pat, int dir);       // SHIFT < >
-    void rerollPattern (int pat);               // RE-ROLL: offene Steps bekommen andere Slices
-    void setAllLocked (int pat, bool lock);
     bool splitSlice (int slice, int parts);     // SPLIT: Slice in 2 oder 4 Teile
     void copyPattern (int from, int to);
     void setPlay (bool b) { uiPlay.store (b); }
@@ -252,8 +251,9 @@ private:
         int age = 0;
         double life = -1.0;   // Restlaenge in Samples (Sequencer), < 0 = unbegrenzt
         float pitch = 0.0f;   // Halbtoene aus dem Step
-        int fadeMode = 0;     // FADE des Steps
-        double total = -1.0;  // klingende Laenge in Samples (fuer FADE)
+        int fadeMode = 0;     // (1.x) FADE
+        double total = -1.0;
+        float attLen = 0.0f, decLen = 0.0f;   // ATTACK und DECAY des Pads in Samples, decLen 0 = ganze Slice
     };
     Voice* startVoice (int chan, int slice, float velocity, const SampleData& d);
     void renderVoices (const SampleData& d, int offset, int n);
@@ -275,7 +275,7 @@ private:
     void renderLoopPreview (float* l, float* r, int n);
 
     // Sequencer
-    std::array<std::array<std::atomic<std::uint64_t>, cq::kSteps>, cq::kPatterns> seqSteps {};
+    std::array<std::array<std::atomic<std::uint32_t>, cq::kCells>, cq::kPatterns> seqSteps {};
     std::array<std::array<std::atomic<float>*, 2>, cq::kPatterns> pPat {};   // rate, len
     std::vector<std::array<cq::Pattern, cq::kPatterns>> patUndo;
     bool patFresh = true;                       // Patterns noch unberuehrt: folgen den Slices
@@ -337,12 +337,13 @@ private:
     juce::AudioFormatManager formats;
 
     struct ChanParams { std::atomic<float>* color; std::atomic<float>* dly; std::atomic<float>* rm;
-                        std::atomic<float>* gain; std::atomic<float>* vol; std::atomic<float>* grp; std::atomic<float>* pitch; };
+                        std::atomic<float>* gain; std::atomic<float>* vol; std::atomic<float>* grp; std::atomic<float>* pitch;
+                        std::atomic<float>* pan; std::atomic<float>* att; std::atomic<float>* dec; std::atomic<float>* rev; };
     std::array<ChanParams, ChopperIds::numPads> cp {};
     std::atomic<float> *pTrOn, *pTrAtt, *pTrSus, *pDlTime, *pDlFb, *pDlTone, *pDlRet, *pDlPp,
                        *pDlAll = nullptr, *pRmAll = nullptr, *pRmSize, *pRmDecay, *pRmTone, *pRmRet, *pClOn, *pClHard, *pClDrive, *pClMix, *pOut, *pVel, *pGate, *pBounce, *pMono = nullptr,
                        *pMode, *pSens, *pBars, *pSlices, *pSnap,
-                       *pSeqOn, *pSeqTrig, *pSeqPat, *pSwing, *pOrder, *pChopAmt, *pChopDens, *pFeelChance, *pFeelNudge, *pFeelPitch, *pFeelTight, *pXBars, *pBpm,
+                       *pSeqOn, *pSeqTrig, *pSeqPat, *pSwing, *pOrder, *pChopAmt, *pChopDens, *pXBars, *pBpm,
                        *pKickOn, *pKickPat, *pKickTune, *pKickDecay, *pKickPunch, *pKickClick, *pKickGhost, *pKickFill, *pKickLvl;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChopperProcessor)

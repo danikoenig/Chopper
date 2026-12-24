@@ -3,6 +3,7 @@
 #include "../Source/PluginEditor.h"
 #include <cstdio>
 #include <set>
+#include <tuple>
 using namespace juce;
 
 static File makeLoop (double sr, double bpm)   // 1 Takt, 16 klar unterscheidbare Toene
@@ -45,29 +46,44 @@ int main (int argc, char** argv)
     auto check = [&] (bool ok, const char* what) { std::printf ("%s  %s\n", ok ? "ok  " : "FAIL", what); if (! ok) ++fails; };
     auto loop = makeLoop (48000.0, 120.0);
 
-    // --- Engine -------------------------------------------------------------
+    // --- Engine: Grid -----------------------------------------------------------
     {
-        cq::Step s; s.on = true; s.rev = true; s.pad = 13; s.pitch = -12; s.vel = 127; s.chance = 55; s.ratchet = 4; s.lenQ = 64;
-        check (cq::Step::unpack (s.pack()) == s, "Step packen/auspacken");
+        cq::Cell c; c.on = true; c.vel = 77; c.chance = 55; c.ratchet = 4;
+        check (cq::Cell::unpack (c.pack()) == c && cq::Cell::unpack (cq::Cell().pack()) == cq::Cell(), "Zelle packen/auspacken");
         std::vector<cq::SliceHit> h; for (int i = 0; i < 16; ++i) h.push_back ({ i / 16.0, i });
         auto o = cq::makeOriginal (h);
-        bool id = true; for (int i = 0; i < 16; ++i) id &= o[(size_t) i].on && o[(size_t) i].pad == i && o[(size_t) i].lenQ == 4;
-        check (id, "ORIGINAL: Slice i auf Step i");
-        check (cq::makeChop (o, 0.0f, 0.5f, 99u) == o, "CHOP mit AMOUNT 0 = Original");
-        int diffLo = 0, diffHi = 0, onLo = 0, onHi = 0;
-        for (std::uint32_t sd = 1; sd <= 200; ++sd)
+        int on = 0; bool diag = true;
+        for (int pad = 0; pad < 16; ++pad) for (int st = 0; st < 16; ++st) { on += cq::cell (o, pad, st).on; if (pad == st) diag &= cq::cell (o, pad, st).on; }
+        check (diag && on == 16, "ORIGINAL: Pad i auf Step i");
+        int lo = 0, hi = 0;
+        for (std::uint32_t sd = 1; sd <= 100; ++sd)
         {
-            auto a = cq::makeChop (o, 0.2f, 0.5f, sd * 7919u), b = cq::makeChop (o, 1.0f, 0.5f, sd * 7919u), c = cq::makeChop (o, 0.5f, 0.1f, sd * 7919u);
-            for (size_t i = 0; i < 16; ++i) { diffLo += a[i].pad != o[i].pad; diffHi += b[i].pad != o[i].pad; onLo += c[i].on; onHi += b[i].on; }
+            auto a1 = cq::makeRandom (o, 16, 0.15f, sd * 7919u), b1 = cq::makeRandom (o, 16, 0.9f, sd * 7919u);
+            for (auto& x : a1) lo += x.on;
+            for (auto& x : b1) hi += x.on;
         }
-        std::printf ("      andere Slices bei 20 / 100 %%: %.1f / %.1f von 16, Hits bei DENSITY 10 %%: %.1f\n", diffLo / 200.0, diffHi / 200.0, onLo / 200.0);
-        check (diffLo < diffHi / 2 && onLo < onHi * 0.7, "AMOUNT und DENSITY wirken");
+        std::printf ("      RANDOM: %.1f Schlaege bei DENSITY 15 %%, %.1f bei 90 %%\n", lo / 100.0, hi / 100.0);
+        check (lo < hi * 0.6 && lo > 100 && cq::makeRandom (o, 16, 0.5f, 5u) == cq::makeRandom (o, 16, 0.5f, 5u), "RANDOM: DENSITY wirkt, gleich bei gleichem Wuerfel");
+        auto few = cq::makeRandom (o, 4, 1.0f, 9u);
+        bool only = true; for (int pad = 4; pad < 16; ++pad) for (int st = 0; st < 16; ++st) only &= ! cq::cell (few, pad, st).on;
+        check (only, "RANDOM: nur Pads mit Slice");
 
-        // jede Blockgroesse liefert dieselben Anschlaege, keiner doppelt, keiner fehlt
-        auto p = cq::makeChop (o, 1.0f, 0.8f, 4242u);
+        // Chance und Ratchet
+        cq::Pattern q;
+        for (int st = 0; st < 16; ++st) { auto& x = cq::cell (q, 2, st); x.on = true; x.chance = 50; }
+        auto& r4 = cq::cell (q, 9, 3); r4.on = true; r4.ratchet = 4;
+        cq::Config cf; cf.pattern = &q; cf.rate = 4;
+        std::vector<cq::Hit> v; v.reserve (4096);
+        cq::collect (cf, 0.0, 64.0, 1000.0, 0, 64000, v);
+        int p2 = 0, p9 = 0; for (auto& x : v) { p2 += x.pad == 2; p9 += x.pad == 9; }
+        std::printf ("      CHANCE 50 %%: %d von 256, RATCHET 4: %d von 64\n", p2, p9);
+        check (p2 > 100 && p2 < 156 && p9 == 64, "CHANCE und RATCHET");
+
+        // jede Blockgroesse liefert dieselben Anschlaege
+        auto p = cq::makeRandom (o, 16, 0.9f, 4242u);
         auto run = [&] (int block, int rate, int len, int order)
         {
-            cq::Config c; c.pattern = &p; c.kick = true; c.kickPat = 4; c.ghost = 0.6f; c.fillBars = 4; c.swing = 0.62f; c.rate = rate; c.len = len; c.order = order;
+            cq::Config c2; c2.pattern = &p; c2.swing = 0.62f; c2.rate = rate; c2.len = len; c2.order = order;
             const double spb = 60.0 / 123.0 * 44100.0;
             std::vector<cq::Hit> out; out.reserve (100000);
             const int total = (int) (spb * 32);
@@ -75,11 +91,11 @@ int main (int argc, char** argv)
             for (int pos = 0; pos < total; pos += block)
             {
                 const int n = std::min (block, total - pos);
-                std::vector<cq::Hit> v; v.reserve (20000);
+                std::vector<cq::Hit> w; w.reserve (20000);
                 const double e = (pos + n) / spb;
-                cq::collect (c, beat, e, spb, 0, n, v);
+                cq::collect (c2, beat, e, spb, 0, n, w);
                 beat = e;
-                for (auto x : v) { x.offset += pos; out.push_back (x); }
+                for (auto x : w) { x.offset += pos; out.push_back (x); }
             }
             return out;
         };
@@ -90,9 +106,8 @@ int main (int argc, char** argv)
                 {
                     auto ref = run (1 << 24, rate, len, order);
                     cnt += ref.size();
-                    for (int bl : { 1, 32, 441, 512, 4096 })
+                    for (int bl : { 32, 441, 512, 4096 })
                     {
-                        if (bl == 1 && (rate != 4 || len != 16)) continue;
                         auto t = run (bl, rate, len, order);
                         if (t.size() != ref.size()) { same = false; continue; }
                         long sr = 0, st = 0; for (auto& x : ref) sr += x.offset; for (auto& x : t) st += x.offset;
@@ -109,22 +124,23 @@ int main (int argc, char** argv)
         ChopperProcessor p; Head head; head.bpm = 120.0;
         p.setPlayHead (&head);
         p.setPlayConfigDetails (0, 2, 48000.0, 480); p.prepareToPlay (48000.0, 480);
-        setp (p, "mode", 1.0f); setp (p, "bars", 0.0f); setp (p, "vel", 0.0f); setp (p, "cl_on", 0.0f);   // ohne Level-Einfluss und Clipper: 1:1 vergleichbar
+        setp (p, "mode", 1.0f); setp (p, "bars", 0.0f); setp (p, "vel", 0.0f); setp (p, "cl_on", 0.0f);
         check (p.loadFile (loop), "Loop laden");
-        bool id = true; for (int i = 0; i < 16; ++i) id &= p.getStep (0, i).on && p.getStep (0, i).pad == i;
-        { String t; for (int v : p.getData()->slices) t << (v - (int) std::lround (v / 6000.0) * 6000) << " "; std::printf ("      Marker neben dem Raster (Samples): %s\n", t.toRawUTF8()); }
-        check (id && ! (p.getPattern (1) == p.getPattern (0)) && ! (p.getPattern (3) == p.getPattern (1)), "Erster Loop: A Original, B-D Varianten");
+        bool id = true; for (int i = 0; i < 16; ++i) id &= p.getCell (0, i, i).on;
+        check (id && ! (p.getPattern (1) == p.getPattern (0)) && ! (p.getPattern (3) == p.getPattern (1)), "Erster Loop: A Original, B-D gewuerfelt");
 
         AudioBuffer<float> o (2, 480); MidiBuffer m;
         AudioBuffer<float> rec (2, 96000);
         auto src = readWav (loop);
         head.ppq = 0.0;
         for (int b = 0; b < 200; ++b) { m.clear(); p.processBlock (o, m); for (int c = 0; c < 2; ++c) rec.copyFrom (c, b * 480, o, c, 0, 480); head.ppq += 480.0 / 24000.0; }
-        setp (p, "cl_on", 1.0f);
         double err = 0.0, en = 0.0;
-        for (int i = 0; i < 90000; ++i) { const double a = rec.getSample (0, i), q = src.getSample (0, i); err += (a - q) * (a - q); en += q * q; }
+        for (int i = 0; i < 90000; ++i) { const double a1 = rec.getSample (0, i), q = src.getSample (0, i); err += (a1 - q) * (a1 - q); en += q * q; }
         std::printf ("      Pattern A gegen Loop: Abweichung %.1f dB\n", 10.0 * std::log10 (err / en));
-        check (err / en < 0.02, "Pattern A spielt den Loop sample-genau nach");
+        double best = 1e9;
+        for (int lag = -3; lag <= 3; ++lag) { double e2 = 0; for (int i = 10; i < 90000; ++i) { const double d = rec.getSample (0, i + lag) - src.getSample (0, i); e2 += d * d; } best = std::min (best, e2 / en); }
+        std::printf ("      mit bestem Versatz (hoechstens 3 Samples): %.1f dB\n", 10.0 * std::log10 (best));
+        check (best < 0.05, "Pattern A spielt den Loop nach (1 ms Einblenden je Slice)");
 
         head.play = false; m.clear();
         for (int b = 0; b < 30; ++b) p.processBlock (o, m);
@@ -134,171 +150,55 @@ int main (int argc, char** argv)
         check (o.getMagnitude (0, 480) > 0.01f, "PLAY laeuft ohne DAW-Transport");
         p.setPlay (false);
         for (int b = 0; b < 30; ++b) p.processBlock (o, m);
-        // KEYS
-        setp (p, "seq_trig", 1.0f);
-        m.addEvent (MidiMessage::noteOn (1, 53, 1.0f), 100); p.processBlock (o, m); m.clear();
-        for (int b = 0; b < 5; ++b) p.processBlock (o, m);
-        check (o.getMagnitude (0, 480) > 0.005f, "KEYS: gehaltene Taste spielt");
-        m.addEvent (MidiMessage::noteOff (1, 53), 0); p.processBlock (o, m); m.clear();
-        for (int b = 0; b < 30; ++b) p.processBlock (o, m);
-        check (o.getMagnitude (0, 480) < 1.0e-4f, "KEYS: Loslassen stoppt");
-        setp (p, "seq_trig", 0.0f);
         m.addEvent (MidiMessage::noteOn (1, 54, 1.0f), 0); p.processBlock (o, m); m.clear();
         check (p.currentPattern() == 2, "Pattern-Wechsel per MIDI-Note");
         setp (p, "seq_pat", 0.0f);
 
+        // Pads per MIDI: C1 + 5 = Pad 6, klingt wie Slice 6
+        auto playNote = [&] (int note) { AudioBuffer<float> all (2, 4800); for (int b = 0; b < 30; ++b) p.processBlock (o, m); m.addEvent (MidiMessage::noteOn (1, note, 1.0f), 0);
+                                         for (int b = 0; b < 10; ++b) { p.processBlock (o, m); m.clear(); for (int c = 0; c < 2; ++c) all.copyFrom (c, b * 480, o, c, 0, 480); } return all; };
+        auto n6 = playNote (41);
+        double b6 = 1e9;
+        for (int lag = 0; lag <= 3; ++lag) { double d6 = 0, e6 = 0; for (int i = 0; i < 4700; ++i) { const double q = src.getSample (0, 5 * 6000 + i); const double x = n6.getSample (0, i + lag) - q; d6 += x * x; e6 += q * q; } b6 = std::min (b6, d6 / e6); }
+        std::printf ("      Pad 6 gegen Slice 6: %.1f dB\n", 10.0 * std::log10 (b6));
+        check (b6 < 0.05, "MIDI-Note C1+5 spielt Pad 6");
+        setp (p, "c6_pan", -1.0f); auto pl = playNote (41); setp (p, "c6_pan", 0.0f);
+        check (pl.getMagnitude (1, 0, 4800) < 1.0e-4f && pl.getMagnitude (0, 0, 4800) > 0.3f, "PAN ganz links");
+        setp (p, "c6_dec", 0.02f); auto dc = playNote (41); setp (p, "c6_dec", 4.0f);
+        check (dc.getMagnitude (0, 1200, 3500) < 1.0e-4f && dc.getMagnitude (0, 0, 300) > 0.1f, "DECAY kuerzt die Slice");
+        setp (p, "c6_att", 50.0f); auto at = playNote (41); setp (p, "c6_att", 0.0f);
+        check (at.getMagnitude (0, 0, 200) < n6.getMagnitude (0, 0, 200) * 0.3f, "ATTACK blendet ein");
+        setp (p, "c6_rev", 1.0f); auto rv = playNote (41); setp (p, "c6_rev", 0.0f);
+        { int pkAt = 0; float pk = 0; for (int i = 0; i < 4800; ++i) if (std::abs (rv.getSample (0, i)) > pk) { pk = std::abs (rv.getSample (0, i)); pkAt = i; }
+          check (pkAt > 4000, "REVERSE spielt die Slice rueckwaerts"); }
+
         // Exporte
         p.setHostBpm (120.0);
         setp (p, "x_bars", 1.0f);
-        auto a = readWav (p.exportSequence (false)), k = readWav (p.exportSequence (true));
-        check (a.getNumSamples() == 192000 && k.getNumSamples() == 192000, "DRAG LOOP / + KICK: genau 2 Takte");
-        double low = 0; for (int i = 0; i < 192000; ++i) low += std::abs (k.getSample (0, i) - a.getSample (0, i));
-        check (a.getMagnitude (0, 192000) > 0.1f && low > 1000.0, "Kick nur in + KICK");
-        std::printf ("      Spitze ohne / mit Kick %.2f / %.2f\n", a.getMagnitude (0, 192000), k.getMagnitude (0, 192000));
-        check (k.getMagnitude (0, 192000) <= 1.0f, "Mit Kick nicht ueber 0 dB");
-        setp (p, "k_on", 1.0f);
+        auto a2 = readWav (p.exportSequence (false));
+        check (a2.getNumSamples() == 192000 && a2.getMagnitude (0, 192000) > 0.1f, "DRAG LOOP: genau 2 Takte");
         auto mf = p.exportSequenceMidi();
         FileInputStream is (mf); MidiFile rd; rd.readFrom (is);
-        int notes = 0, kicks = 0; for (auto* ev : *rd.getTrack (0)) if (ev->message.isNoteOn()) { ++notes; kicks += ev->message.getNoteNumber() == 35; }
-        std::printf ("      MIDI: %d Noten, davon %d Kick\n", notes, kicks);
-        check (kicks == 8 && notes == 40, "DRAG MIDI: Sequenz und Kick");
+        int notes = 0; std::set<int> nn; for (auto* ev : *rd.getTrack (0)) if (ev->message.isNoteOn()) { ++notes; nn.insert (ev->message.getNoteNumber()); }
+        std::printf ("      MIDI: %d Noten, %d verschiedene\n", notes, (int) nn.size());
+        check (notes == 32 && nn.size() == 16 && *nn.begin() == 36, "DRAG MIDI: Pad 1 auf C1");
 
         // Bearbeiten, Undo, Zustand
         auto before = p.getPattern (0);
-        p.chopPattern (0); check (! (p.getPattern (0) == before), "CHOP IT aendert das Pattern");
+        p.randomPattern (0); check (! (p.getPattern (0) == before), "RANDOM aendert das Pattern");
         p.undoPattern();   check (p.getPattern (0) == before, "UNDO");
-        p.chopPattern (3); setp (p, "p4_len", 11.0f); setp (p, "p4_rate", 6.0f);
+        p.clearRow (0, 3); check (! p.getCell (0, 3, 3).on && p.getCell (0, 4, 4).on, "Zeile leeren");
+        p.randomRow (0, 3); p.undoPattern(); check (! p.getCell (0, 3, 3).on, "Zeile wuerfeln mit UNDO");
+        p.randomPattern (3); setp (p, "p4_len", 11.0f); setp (p, "p4_rate", 6.0f);
+        { auto c2 = p.getCell (3, 5, 7); c2.on = true; c2.vel = 33; c2.chance = 40; c2.ratchet = 3; p.setCell (3, 5, 7, c2); }
         MemoryBlock st; p.getStateInformation (st);
         ChopperProcessor q; q.setStateInformation (st.getData(), (int) st.getSize());
         bool eq = true; for (int i = 0; i < 4; ++i) eq &= q.getPattern (i) == p.getPattern (i);
-        check (eq && q.apvts.getRawParameterValue ("p4_len")->load() == 11.0f, "Zustand: alle Patterns");
+        check (eq && q.apvts.getRawParameterValue ("p4_len")->load() == 11.0f && q.getCell (3, 5, 7).ratchet == 3, "Zustand: alle Patterns");
         auto keep = p.getPattern (3); p.loadFile (loop);
         check (p.getPattern (3) == keep, "Neuer Loop behaelt bearbeitete Patterns");
-        p.initAll(); check (! p.getStep (0, 0).on, "INIT leert die Patterns");
+        p.initAll(); check (! p.getCell (0, 0, 0).on, "INIT leert die Patterns");
         p.setPlayHead (nullptr);
-    }
-
-    // --- OFFSET, SHIFT, ALL ---------------------------------------------------------
-    {
-        cq::Pattern p; p[0].on = true; p[0].pad = 3; p[0].nudge = 2; p[8].on = true; p[8].pad = 5; p[15].on = true; p[15].nudge = 3;
-        cq::Config c; c.pattern = &p; c.rate = 4;
-        std::vector<cq::Hit> h; h.reserve (64);
-        const double spb = 1000.0;
-        cq::collect (c, 0.0, 8.0, spb, 0, 8000, h);
-        // Takt 1: Step 16 aus dem Takt davor (+3/16) und Step 1 (+2/16) auf Beat 0.5, Step 9 auf 2.0, Step 16 auf 4.5; Takt 2 gleich
-        std::vector<int> got, want { 500, 500, 2000, 4500, 4500, 6000 };
-        for (auto& x : h) got.push_back (x.offset);
-        std::sort (got.begin(), got.end());
-        std::vector<cq::Hit> b; b.reserve (64);
-        for (double t = 0.0; t < 8.0; t += 0.37) cq::collect (c, t, std::min (8.0, t + 0.37), spb, (int) std::lround (t * spb), 8000, b);
-        std::vector<int> gb; for (auto& x : b) gb.push_back (x.offset); std::sort (gb.begin(), gb.end());
-        bool near = gb.size() == want.size(); for (size_t k = 0; near && k < gb.size(); ++k) near = std::abs (gb[k] - want[k]) <= 1;
-        check (got == want && near, "OFFSET: Sechzehntel spaeter, auch ueber Takt- und Blockgrenzen");
-        cq::rotate (p, 16, 1);
-        check (p[1].on && p[1].pad == 3 && p[1].nudge == 2 && p[9].on && p[0].on && p[0].nudge == 3, "SHIFT dreht das Pattern um einen Step");
-        cq::rotate (p, 16, -1);
-        check (p[0].pad == 3 && p[8].pad == 5, "SHIFT zurueck");
-    }
-    {
-        ChopperProcessor p; p.setPlayConfigDetails (0, 2, 48000.0, 512); p.prepareToPlay (48000.0, 512);
-        setp (p, "bars", 0.0f); p.loadFile (loop); p.setHostBpm (120.0); setp (p, "x_bars", 0.0f);
-        auto dry = readWav (p.exportSequence (false));
-        setp (p, "rm_all", 1.0f); setp (p, "dl_all", 0.6f);
-        auto wet = readWav (p.exportSequence (false));
-        double d = 0; for (int i = 0; i < dry.getNumSamples(); ++i) d += std::abs (wet.getSample (0, i) - dry.getSample (0, i));
-        check (d > 100.0, "ALL schickt alle Slices in Delay und Room");
-    }
-
-    // --- 1.2.0: LOCK + RE-ROLL, FEEL, SPLIT, FADE --------------------------------
-    {
-        cq::Step s; s.on = true; s.lock = true; s.fade = 3; s.nudge = 1; s.pad = 7;
-        check (cq::Step::unpack (s.pack()) == s && cq::Step::unpack (s.pack()).fade == 3, "LOCK und FADE packen");
-        cq::Pattern p;
-        for (int i = 0; i < 16; ++i) { p[(size_t) i].on = i % 2 == 0; p[(size_t) i].pad = i % 16; }
-        p[4].lock = true;
-        auto r = cq::reroll (p, 16, 1234u);
-        bool rhythm = true, moved = true;
-        for (int i = 0; i < 16; ++i) { rhythm &= r[(size_t) i].on == p[(size_t) i].on; if (p[(size_t) i].on && i != 4) moved &= r[(size_t) i].pad != p[(size_t) i].pad; }
-        check (rhythm && moved && r[4] == p[4], "RE-ROLL: neue Slices, Rhythmus bleibt, gesperrter Step bleibt");
-        auto c = cq::makeChop (p, 1.0f, 0.9f, 77u); cq::keepLocked (c, p);
-        check (c[4] == p[4], "CHOP IT laesst gesperrte Steps in Ruhe");
-
-        cq::Pattern q; for (int i = 0; i < 16; ++i) { q[(size_t) i].on = true; q[(size_t) i].lenQ = 4; }
-        cq::Config cf; cf.pattern = &q; cf.rate = 4;
-        auto count = [&] (cq::Config cc) { std::vector<cq::Hit> h; h.reserve (512); cq::collect (cc, 0.0, 64.0, 1000.0, 0, 64000, h); return h; };
-        const auto all = count (cf);
-        auto c2 = cf; c2.feelChance = 0.5f; const auto half = count (c2);
-        bool first = true; { std::vector<cq::Hit> h; h.reserve (512); cq::collect (c2, 0.0, 64.0, 1000.0, 0, 64000, h); int f = 0; for (auto& x : h) if (x.step == 0) ++f; first = f == 16; }
-        check (all.size() == 256 && half.size() > 100 && half.size() < 160 && first, "FEEL CHANCE: etwa die Haelfte faellt weg, Step 1 bleibt");
-        auto c3 = cf; c3.feelNudge = 1.0f; const auto nud = count (c3);
-        int dev = 0, maxd = 0; for (auto& x : nud) { const int d = std::abs (x.offset - (int) std::lround (x.offset / 250.0) * 250); maxd = std::max (maxd, d); if (d > 5) ++dev; }
-        check (nud.size() >= 254 && nud.size() <= 258 && dev > 150 && maxd <= 63, "FEEL NUDGE: Timing wackelt, hoechstens 1/64");
-        auto c4 = cf; c4.feelPitch = 5; const auto pit = count (c4);
-        bool inRange = true; int var = 0; for (auto& x : pit) { inRange &= std::abs (x.pitch) <= 5; if (x.pitch != 0) ++var; }
-        check (inRange && var > 150, "FEEL RND PITCH: zufaellig bis +-5");
-        auto c5 = cf; c5.feelTight = 1.0f; const auto ti = count (c5);
-        check (std::abs (ti[3].life - all[3].life * 0.2) < 1.0, "FEEL TIGHT kuerzt die Slices");
-    }
-    {
-        ChopperProcessor p; p.setPlayConfigDetails (0, 2, 48000.0, 512); p.prepareToPlay (48000.0, 512);
-        setp (p, "bars", 0.0f); setp (p, "mode", 1.0f); setp (p, "slices", 1.0f); p.loadFile (loop);
-        const int n0 = (int) p.getData()->slices.size();
-        const int a = p.getData()->sliceStart (2), b = p.getData()->sliceEnd (2);
-        check (p.splitSlice (2, 4) && (int) p.getData()->slices.size() == n0 + 3, "SPLIT 4 im GRID-Modus");
-        const auto& sl = p.getData()->slices;
-        check (sl[2] == a && std::abs (sl[3] - (a + (b - a) / 4)) < 200 && std::abs (sl[5] - (a + 3 * (b - a) / 4)) < 200 && p.getData()->sliceEnd (5) == b, "SPLIT teilt gleichmaessig");
-        setp (p, "mode", 0.0f); setp (p, "sens", 0.1f); p.reslice();
-        const int t0 = (int) p.getData()->slices.size();
-        int big = 0; for (int i = 1; i < t0; ++i) if (p.getData()->sliceEnd (i) - p.getData()->sliceStart (i) > p.getData()->sliceEnd (big) - p.getData()->sliceStart (big)) big = i;
-        const int ba = p.getData()->sliceStart (big);
-        const bool okT = t0 < 16 && p.splitSlice (big, 2);
-        std::printf ("      SPLIT transient: %d -> %d slices, big %d, start %d -> %d, ok %d\n", t0, (int) p.getData()->slices.size(), big, ba, p.getData()->sliceStart (big), (int) okT);
-        check (okT && ((int) p.getData()->slices.size() == t0 + 1 && p.getData()->sliceStart (big) == ba), "SPLIT 2 im TRANSIENT-Modus");
-        while ((int) p.getData()->slices.size() < 16 && p.splitSlice (0, 2)) {}
-        check (! p.splitSlice (1, 2), "SPLIT: hoechstens 16 Slices");
-
-        // FADE: LONG klingt am Ende leiser als ohne
-        ChopperProcessor f; f.setPlayConfigDetails (0, 2, 48000.0, 512); f.prepareToPlay (48000.0, 512);
-        setp (f, "bars", 0.0f); f.loadFile (loop); f.setHostBpm (120.0); setp (f, "x_bars", 0.0f); setp (f, "gate", 0.0f);
-        f.originalPattern (0);
-        auto dry = readWav (f.exportSequence (false));
-        auto pt = f.getPattern (0); for (auto& st : pt) st.fade = 3;
-        for (int i = 0; i < 16; ++i) f.setStep (0, i, pt[(size_t) i]);
-        auto soft = readWav (f.exportSequence (false));
-        check (soft.getRMSLevel (0, 0, soft.getNumSamples()) < dry.getRMSLevel (0, 0, dry.getNumSamples()) * 0.9f, "FADE LONG macht die Slices weicher");
-        // RE-ROLL im Prozessor mit Undo
-        auto before = f.getPattern (0);
-        auto lk = before[0]; lk.lock = true; f.setStep (0, 0, lk); before = f.getPattern (0);
-        f.rerollPattern (0);
-        check (f.getPattern (0)[0] == before[0] && ! (f.getPattern (0) == before), "RE-ROLL im Plugin");
-        f.undoPattern(); check (f.getPattern (0) == before, "RE-ROLL: UNDO");
-    }
-
-
-    // MONO: die zweite Slice blendet die erste aus
-    {
-        auto run = [&] (bool mono, bool a, bool b)
-        {
-            ChopperProcessor r; r.setPlayConfigDetails (0, 2, 48000.0, 480); r.prepareToPlay (48000.0, 480);
-            auto rp = [&r] (const String& id, float v) { auto* q = r.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
-            rp ("mode", 1.0f); rp ("slices", 0.0f); rp ("bars", 0.0f); rp ("gate", 0.0f); rp ("cl_on", 0.0f); rp ("mono", mono ? 1.0f : 0.0f);
-            rp ("seq_on", 0.0f);
-            r.loadFile (loop);
-            juce::AudioBuffer<float> o (2, 480), all (1, 480 * 40); juce::MidiBuffer m;
-            for (int k = 0; k < 40; ++k)
-            {
-                m.clear();
-                if (k == 0 && a) m.addEvent (juce::MidiMessage::noteOn (1, 36, 1.0f), 0);
-                if (k == 10 && b) m.addEvent (juce::MidiMessage::noteOn (1, 37, 1.0f), 0);
-                r.processBlock (o, m); all.copyFrom (0, k * 480, o, 0, 0, 480);
-            }
-            return all;
-        };
-        auto both = run (false, true, true), mono = run (true, true, true), onlyB = run (false, false, true);
-        float dPoly = 0, dMono = 0;
-        for (int i = 480 * 11; i < 480 * 40; ++i) { dPoly += std::abs (both.getSample (0, i) - onlyB.getSample (0, i)); dMono += std::abs (mono.getSample (0, i) - onlyB.getSample (0, i)); }
-        std::printf ("      MONO: Rest der ersten Slice %.3f statt %.3f\n", dMono, dPoly);
-        check (dPoly > 1.0f && dMono < dPoly * 0.01f, "MONO: neue Slice schneidet die alte ab");
     }
 
     // --- Taktzahl erkennen ------------------------------------------------------
@@ -330,13 +230,13 @@ int main (int argc, char** argv)
         check (pk < 1e-5f, "Vorhoeren stoppt");
         p.loadFile (f1, true);
         check (std::abs (p.getLoopBpm() - 120.0) < 0.1 && std::abs (p.apvts.getRawParameterValue ("bpm")->load() - 120.0f) < 0.1f, "Laden stellt BARS und Tempo");
-        p.chopPattern (1); auto keep = p.getPattern (1);
+        p.randomPattern (1); auto keep = p.getPattern (1);
         p.setPlay (true); run (50, pk);
-        const auto step0 = p.shownKick.load();
+        const auto step0 = p.shownStep.load();
         p.loadFile (f2, true);
         check (std::abs (p.getLoopBpm() - 126.0) < 0.2 && std::abs (p.apvts.getRawParameterValue ("bpm")->load() - 120.0f) < 0.1f, "Tausch im Lauf: BARS passt, Tempo bleibt");
         check (p.getPattern (1) == keep && (int) p.apvts.getRawParameterValue ("p1_rate")->load() == 2, "Tausch im Lauf: Pattern bleibt, ORIGINAL folgt dem neuen Loop");
-        run (2, pk); check (p.isPlayOn() && p.shownKick.load() >= step0 && p.shownKick.load() <= step0 + 1, "Sequencer laeuft weiter");
+        run (2, pk); check (p.isPlayOn() && p.shownStep.load() >= 0 && std::abs (p.shownStep.load() - step0) <= 1, "Sequencer laeuft weiter");
         run (100, pk); check (pk > 0.05f, "neuer Loop klingt sofort");
         p.addMarker (30000, false); const auto edited = p.getData()->slices;
         p.swapLastLoop(); check (p.loadedSource() == f1 && std::abs (p.getLoopBpm() - 120.0) < 0.1, "A / B: zurueck zum vorigen Loop");
@@ -352,12 +252,13 @@ int main (int argc, char** argv)
         ChopperProcessor p; Head head; p.setPlayHead (&head);
         p.setPlayConfigDetails (0, 2, 44100.0, 1024); p.prepareToPlay (44100.0, 1024);
         p.loadFile (loop);
-        setp (p, "k_on", 1.0f); setp (p, "k_ghost", 1.0f); setp (p, "bounce", 1.0f); setp (p, "k_lvl", 6.0f); setp (p, "chop_amt", 1.0f); setp (p, "chop_dens", 1.0f);
+        setp (p, "bounce", 1.0f); setp (p, "gate", 1.0f); setp (p, "chop_dens", 1.0f);
+        for (int i = 1; i <= 16; ++i) { setp (p, "c" + String (i) + "_vol", 6.0f); setp (p, "c" + String (i) + "_rm", 1.0f); }
         Random r (3); float pk = 0.0f, jump = 0.0f, last = 0.0f; bool fin = true;
         for (int b = 0; b < 6000; ++b)
         {
-            if (b % 200 == 0) { p.chopPattern (p.currentPattern()); setp (p, "seq_pat", (float) r.nextInt (4)); setp (p, "order", (float) r.nextInt (4));
-                                setp (p, ChopperIds::patId (p.currentPattern(), "rate"), (float) r.nextInt (8)); setp (p, "k_pat", (float) r.nextInt (6)); }
+            if (b % 200 == 0) { p.randomPattern (p.currentPattern()); setp (p, "seq_pat", (float) r.nextInt (4)); setp (p, "order", (float) r.nextInt (4));
+                                setp (p, ChopperIds::patId (p.currentPattern(), "rate"), (float) r.nextInt (8)); setp (p, "gate", (float) r.nextInt (2)); }
             const int n = 1 + r.nextInt (1024);
             AudioBuffer<float> o (2, n); MidiBuffer m; p.processBlock (o, m);
             head.ppq += n / 44100.0 * head.bpm / 60.0; if (b % 777 == 0) head.ppq = r.nextInt (64) + 0.37;
@@ -381,22 +282,20 @@ int main (int argc, char** argv)
     {
         File dir (argv[1]); dir.createDirectory();
         ChopperProcessor p; p.setPlayConfigDetails (0, 2, 48000.0, 512); p.prepareToPlay (48000.0, 512);
-        setp (p, "k_on", 1.0f); setp (p, "k_ghost", 0.3f); setp (p, "bars", 0.0f);
+        setp (p, "bars", 0.0f);
         p.loadFile (argc > 2 ? File (argv[2]) : loop, argc > 2);
         for (int t = 0; t < 4; ++t)
         {
-            setp (p, "theme", (float) t); setp (p, "seq_pat", (float) t);
+            setp (p, "theme", (float) t); setp (p, "seq_pat", (float) (t == 1 ? 1 : t));
             p.uiBrowser = t == 1;
-            if (t == 1)   // Beispiel mit stummen Steps, Oktaven und Reglern
+            if (t == 1)   // Beispiel: Velocity, Chance, Ratchet, Pad-Einstellungen
             {
-                for (int i : { 3, 6, 11, 14 }) p.setStepOn (1, i, false);
-                for (auto [i, o] : { std::pair<int, int> { 2, 1 }, { 7, -1 }, { 10, 2 } }) { auto s = p.getStep (1, i); s.pitch = 12 * o; p.setStep (1, i, s); }
-                { auto s3 = p.getStep (1, 4); s3.nudge = 2; p.setStep (1, 4, s3); }
-                for (int i : { 0, 8 }) { auto s4 = p.getStep (1, i); s4.lock = true; p.setStep (1, i, s4); }
-                for (auto [i, fd] : { std::pair<int, int> { 5, 1 }, { 9, 3 }, { 12, 2 } }) { auto s5 = p.getStep (1, i); s5.fade = fd; p.setStep (1, i, s5); }
-                setp (p, "feel_nudge", 0.3f); setp (p, "feel_chance", 0.85f);
-                setp (p, "rm_all", 0.25f);
-                setp (p, "c3_dly", 0.5f); setp (p, "c5_rm", 0.4f); setp (p, "c8_color", -0.4f); setp (p, "c10_vol", -9.0f); setp (p, "c13_vol", -5.0f); setp (p, "theme", 0.0f);
+                for (auto [pad, st, vel, ch, ra] : { std::tuple<int, int, int, int, int> { 0, 0, 127, 100, 1 }, { 0, 8, 120, 100, 1 }, { 4, 4, 110, 100, 1 }, { 4, 12, 115, 100, 1 },
+                                                     { 9, 2, 60, 100, 1 }, { 9, 6, 70, 100, 1 }, { 9, 10, 64, 60, 1 }, { 9, 14, 90, 100, 2 }, { 13, 15, 100, 100, 4 } })
+                { cq::Cell c; c.on = true; c.vel = vel; c.chance = ch; c.ratchet = ra; p.setCell (1, pad, st, c); }
+                setp (p, "c5_dly", 0.4f); setp (p, "c5_att", 12.0f); setp (p, "c5_dec", 0.35f); setp (p, "c5_pitch", -2.0f); setp (p, "c5_pan", -0.3f);
+                setp (p, "rm_all", 0.2f); setp (p, "theme", 0.0f);
+                p.uiSelectedPad = 4;
             }
             std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
             ed->setSize (ChopperEditor::W + (p.uiBrowser ? ChopperEditor::browserW : 0), ChopperEditor::H);

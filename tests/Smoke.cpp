@@ -197,6 +197,7 @@ int main()
             q.prepareToPlay (48000.0, 512);
             q.loadFile (loop);
             q.apvts.getParameter ("bounce")->setValueNotifyingHost (bounce ? 1.0f : 0.0f);
+            q.apvts.getParameter ("gate")->setValueNotifyingHost (1.0f);   // BOUNCE braucht GATE (seit 2.0 aus)
             juce::AudioBuffer<float> b (2, 512);
             int last = 0;
             for (int blk = 0; blk < 300; ++blk)
