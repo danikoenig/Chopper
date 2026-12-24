@@ -270,7 +270,7 @@ private:
 
     // Pads und Pad-Panel
     PadGrid pads { *this };
-    std::unique_ptr<ParamKnob> pPitch, pLevel, pPan, pFilter, pRes, pAttack, pDecay, pDelay, pRoom;
+    std::unique_ptr<ParamKnob> pPitch, pLevel, pPan, pFilter, pAttack, pDecay, pDelay, pRoom;
     juce::TextButton revBtn { "REVERSE" };
     ChoicePop chokePop;
     std::unique_ptr<juce::ParameterAttachment> revAtt;
@@ -278,7 +278,7 @@ private:
     float panelSig = -1.0f;
 
     // Effekte und Ausgang
-    std::unique_ptr<ParamKnob> dlTime, dlFb, dlTone, dlAll, rmAll, dlRet, rmSize, rmDecay, rmTone, rmRet, clDrive, outGain;
+    std::unique_ptr<ParamKnob> fCut, fRes, fEnv, fDec, dlTime, dlFb, dlTone, dlAll, rmAll, dlRet, rmSize, rmDecay, rmTone, rmRet, clDrive, outGain;
     PopButton dlPreset, rmPreset;
 
     // Loop-Ordner

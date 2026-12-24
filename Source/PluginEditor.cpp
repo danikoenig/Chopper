@@ -13,9 +13,10 @@ namespace
     const Rectangle<int> padsR    { 14, 266, 456, 246 };
     const Rectangle<int> panelR   { 484, 266, 752, 246 };
     const Rectangle<int> seqR     { 14, 526, 1222, 450 };
-    const Rectangle<int> delayR   { 1252, 266, 374, 200 };
-    const Rectangle<int> roomR    { 1252, 480, 374, 200 };
-    const Rectangle<int> outR     { 1252, 694, 374, 282 };
+    const Rectangle<int> filterR  { 1252, 266, 374, 150 };
+    const Rectangle<int> delayR   { 1252, 430, 374, 150 };
+    const Rectangle<int> roomR    { 1252, 594, 374, 150 };
+    const Rectangle<int> outR     { 1252, 758, 374, 218 };
 }
 
 //==============================================================================
@@ -874,7 +875,8 @@ void StepGrid::paint (Graphics& g)
     }
     for (int pad = 0; pad < 16; ++pad)
     {
-        const Colour col = padColour (T, pad);
+        const Colour col = T.acc;   // alle Schlaege in einer Farbe, die Zaehlzeiten zeigen das Raster
+        const Colour rowCol = padColour (T, pad);
         const float y = (float) pad * rowH();
         const bool has = d != nullptr && d->sliceFor (pad) >= 0;
         if (pad == sel)
@@ -883,14 +885,14 @@ void StepGrid::paint (Graphics& g)
             g.fillRoundedRectangle (0.0f, y + 1.0f, (float) getWidth(), rowH() - 2.0f, 3.0f);
         }
         // Zeilenname: Farbe, Nummer, Slice, Wuerfel
-        g.setColour (col.withAlpha (has ? 1.0f : 0.35f));
+        g.setColour (rowCol.withAlpha (has ? 1.0f : 0.35f));
         g.fillRoundedRectangle (2.0f, y + 4.0f, 4.0f, rowH() - 8.0f, 2.0f);
         g.setFont (ed.lnf.F (11.0f));
         g.setColour (pad == sel ? T.text : T.textDim);
         g.drawText (String (pad + 1), Rectangle<float> (12.0f, y, 22.0f, rowH()), Justification::centredLeft, false);
         if (has)
         {
-            g.setColour (col.withAlpha (pad == sel ? 1.0f : 0.75f));
+            g.setColour (rowCol.withAlpha (pad == sel ? 1.0f : 0.75f));
             g.drawText ("S" + String (d->sliceFor (pad) + 1), Rectangle<float> (36.0f, y, 50.0f, rowH()), Justification::centredLeft, false);
         }
         const auto dr = diceRect (pad);
@@ -904,13 +906,10 @@ void StepGrid::paint (Graphics& g)
             const auto r = cellRect (pad, st);
             const auto& c = cq::cell (p, pad, st);
             const bool beyond = st >= len;
-            g.setColour (st == now ? T.inset.interpolatedWith (T.blue, 0.12f) : T.inset);
+            // Zaehlzeiten 1, 5, 9, 13 etwas heller, damit das Raster lesbar bleibt
+            const Colour bg = st % 4 == 0 ? T.inset.interpolatedWith (T.text, 0.07f) : T.inset;
+            g.setColour (st == now ? bg.interpolatedWith (T.blue, 0.14f) : bg);
             g.fillRoundedRectangle (r, 3.0f);
-            if (st % 4 == 0)   // Zaehlzeit: feine Kante links
-            {
-                g.setColour (T.cardBorder);
-                g.fillRect (r.getX(), r.getY() + 2.0f, 1.0f, r.getHeight() - 4.0f);
-            }
             if (c.on)
             {
                 // Hoehe = Velocity dieses Steps (wenn die Spur so lang ist wie das Pattern)
@@ -1025,7 +1024,7 @@ void StepGrid::paintLane (Graphics& g)
         auto c0 = cellRect (0, st);
         const auto r = Rectangle<float> (c0.getX(), top.getY(), c0.getWidth(), top.getHeight());
         const bool beyond = st >= llen;
-        g.setColour (T.inset);
+        g.setColour (st % 4 == 0 ? T.inset.interpolatedWith (T.text, 0.07f) : T.inset);
         g.fillRoundedRectangle (r, 3.0f);
         if (st == now)
         {
@@ -1039,13 +1038,13 @@ void StepGrid::paintLane (Graphics& g)
             g.setColour (T.textDim.withAlpha (lane == cq::kPitch && q == 0.5f ? 0.35f : 0.12f));
             g.drawHorizontalLine ((int) (r.getBottom() - q * r.getHeight()), r.getX(), r.getRight());
         }
-        // Farbe: das Pad, das auf diesem Step spielt (wenn Spur und Pattern gleich lang sind)
-        Colour col = T.acc;
+        // heller, wenn auf diesem Step ein Schlag liegt (bei gleich langer Spur und Pattern)
+        const Colour col = T.acc;
         bool hit = true;
         if (llen == len)
         {
             hit = false;
-            for (int pad = 0; pad < 16; ++pad) if (cq::cell (p, pad, st).on) { col = padColour (T, pad); hit = true; break; }
+            for (int pad = 0; pad < 16; ++pad) if (cq::cell (p, pad, st).on) { hit = true; break; }
         }
         const int v = p.value (lane, st);
         const float fv = jmax (0.03f, laneValue (v));
@@ -1267,10 +1266,9 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
         content.addAndMakeVisible (*k);
     };
     padKnob (pPitch, "PITCH", true);   padKnob (pLevel, "LEVEL", false); padKnob (pPan, "PAN", true);
-    padKnob (pFilter, "FILTER", true); padKnob (pRes, "RESO", false); padKnob (pAttack, "ATTACK", false); padKnob (pDecay, "DECAY", false);
-    pRes->slider.setTooltip ("Resonance of the low-pass you draw in the FILTER lane");
+    padKnob (pFilter, "COLOR", true); padKnob (pAttack, "ATTACK", false); padKnob (pDecay, "DECAY", false);
     padKnob (pDelay, "DELAY", false);  padKnob (pRoom, "ROOM", false);
-    pFilter->slider.setTooltip ("Left: low-pass, right: high-pass");
+    pFilter->slider.setTooltip ("Tone of this pad. Left: darker, right: thinner");
     pDecay->slider.setTooltip ("How long the slice sounds. FULL: the whole slice");
     revBtn.setTooltip ("Plays this pad's slice backwards");
     revBtn.onClick = [this]
@@ -1295,6 +1293,11 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     knob (dlAll, "dl_all", "ALL PADS", false); knob (rmAll, "rm_all", "ALL PADS", false);
     dlAll->slider.setTooltip ("Sends every pad to the delay, on top of each pad's own send");
     rmAll->slider.setTooltip ("Sends every pad to the room, on top of each pad's own send");
+    knob (fCut, "f_cut", "CUTOFF", false); knob (fRes, "f_res", "RESO", false);
+    knob (fEnv, "f_env", "ENVELOPE", false); knob (fDec, "f_dec", "DECAY", false);
+    fCut->slider.setTooltip ("Low-pass for all pads. The FILTER lane lowers it per step");
+    fEnv->slider.setTooltip ("Opens the filter at the start of every hit, then it falls back to CUTOFF");
+    fDec->slider.setTooltip ("How fast the envelope falls back to CUTOFF");
     knob (clDrive, "cl_drive", "DRIVE", false);
     knob (outGain, "out", "LEVEL", false);
     content.addAndMakeVisible (dlPreset);
@@ -1308,12 +1311,12 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     content.addAndMakeVisible (grid);
     const char* modes[] = { "STEPS", "VELOCITY", "GATE", "CHANCE", "RATCHET", "FILTER", "PITCH" };
     const char* modeTips[] = { "Click or drag along a row: hits on and off",
-                               "The selected pad, one column per step: click or draw how loud. Empty column: new hit, very bottom: hit off",
-                               "The selected pad: draw how long each hit sounds. Top = FULL, the slice plays out",
-                               "The selected pad: draw how often each hit plays",
-                               "The selected pad: 1 to 4 hits in one step",
-                               "The selected pad: draw a low-pass for each hit. Top = open. RESO in the pad panel",
-                               "The selected pad: draw the pitch of each hit, middle = original" };
+                               "One column per step, for every pad: draw how loud",
+                               "Draw how long each step sounds. Top = FULL, the slice plays out",
+                               "Draw how often each step plays",
+                               "1 to 4 hits in one step",
+                               "Draw how far the FILTER closes on each step. Top = CUTOFF of the FILTER card",
+                               "Draw the pitch of each step, middle = original" };
     for (int i = 0; i < 7; ++i)
     {
         auto* b = modeBtns.add (new TextButton (modes[i]));
@@ -1448,13 +1451,15 @@ void ChopperEditor::layout()
     pads.setBounds (padsR.getX() + 14, padsR.getY() + 22, padsR.getWidth() - 28, padsR.getHeight() - 36);
     {
         int x = panelR.getX() + 14;
-        for (auto* k : { pPitch.get(), pLevel.get(), pPan.get(), pFilter.get(), pRes.get(), pAttack.get(), pDecay.get(), pDelay.get(), pRoom.get() })
-        { k->setBounds (x, panelR.getY() + 26, 74, 76); x += 80; }
+        for (auto* k : { pPitch.get(), pLevel.get(), pPan.get(), pFilter.get(), pAttack.get(), pDecay.get(), pDelay.get(), pRoom.get() })
+        { k->setBounds (x, panelR.getY() + 26, 76, 76); x += 90; }
         revBtn.setBounds (panelR.getX() + 14, panelR.getY() + 128, 112, 26);
         chokePop.setBounds (panelR.getX() + 14, panelR.getY() + 168, 112, 24);
     }
 
     auto fxRow = [] (Rectangle<int> c, int slot) { return Rectangle<int> (c.getX() + 14 + slot * 70, c.getY() + 50, 62, 74); };
+    fCut->setBounds (fxRow (filterR, 0).withY (filterR.getY() + 26)); fRes->setBounds (fxRow (filterR, 1).withY (filterR.getY() + 26));
+    fEnv->setBounds (fxRow (filterR, 2).withY (filterR.getY() + 26)); fDec->setBounds (fxRow (filterR, 3).withY (filterR.getY() + 26));
     dlPreset.setBounds (delayR.getX() + 14, delayR.getY() + 18, 110, 22);
     dlTime->setBounds (fxRow (delayR, 0)); dlFb->setBounds (fxRow (delayR, 1)); dlTone->setBounds (fxRow (delayR, 2));
     dlRet->setBounds (fxRow (delayR, 3)); dlAll->setBounds (fxRow (delayR, 4));
@@ -1497,7 +1502,7 @@ void ChopperEditor::bindPadPanel()
     if (pad == boundPad) return;
     boundPad = pad;
     pPitch->bind (P (ch (pad, "pitch")));  pLevel->bind (P (ch (pad, "vol")));
-    pPan->bind (P (ch (pad, "pan")));      pFilter->bind (P (ch (pad, "color")));   pRes->bind (P (ch (pad, "res")));
+    pPan->bind (P (ch (pad, "pan")));      pFilter->bind (P (ch (pad, "color")));
     pAttack->bind (P (ch (pad, "att")));   pDecay->bind (P (ch (pad, "dec")));
     pDelay->bind (P (ch (pad, "dly")));    pRoom->bind (P (ch (pad, "rm")));
     revAtt.reset();
@@ -1621,21 +1626,29 @@ void ChopperEditor::showSettings()
     PopupMenu m;
     m.setLookAndFeel (&lnf);
     m.addSectionHeader ("SETTINGS");
+    m.addItem (60, "INIT: everything back to start (loop, pads, patterns, effects)");
+    m.addItem (61, "Reset pads only (pitch, level, pan, envelope, sends)");
     m.addSeparator();
     m.addSectionHeader ("THEME");
     const auto names = ChopperColours::themeNames();
     for (int i = 0; i < names.size(); ++i)
         m.addItem (i + 1, names[i], true, i == themeIdx);
-    m.addItem (60, "Init (empty sample slot, all settings back)");
     m.addSeparator();
     m.addSectionHeader ("DRAG LOOP");
     m.addItem (50, "Fold delay and room tails into the loop", true, proc.uiFoldTail);
-    m.showMenuAsync (PopupMenu::Options().withTargetComponent (menuBtn).withMinimumWidth (190),
+    m.showMenuAsync (PopupMenu::Options().withTargetComponent (menuBtn).withMinimumWidth (260),
                      [safe = Component::SafePointer<ChopperEditor> (this)] (int r)
     {
         if (safe == nullptr || r <= 0) return;
         if (r == 50) safe->proc.uiFoldTail = ! safe->proc.uiFoldTail;
-        else if (r == 60) { safe->proc.initAll(); safe->selSlice = 0; safe->refreshAll(); safe->repaint(); }
+        else if (r == 60) { safe->proc.initAll(); safe->selSlice = 0; safe->setGridMode (0); safe->refreshAll(); safe->repaint(); }
+        else if (r == 61)
+        {
+            for (int pad = 0; pad < 16; ++pad)
+                for (auto* w : { "color", "dly", "rm", "gain", "vol", "pitch", "grp", "pan", "att", "dec", "rev" })
+                    if (auto* p = safe->P (ch (pad, w))) { p->beginChangeGesture(); p->setValueNotifyingHost (p->getDefaultValue()); p->endChangeGesture(); }
+            safe->readout ("PADS", "back to start");
+        }
         else safe->setParam ("theme", (float) (r - 1));
     });
 }
@@ -1968,6 +1981,7 @@ void ChopperEditor::paintContent (Graphics& g)
     paintPadPanel (g);
 
     // Effekte
+    drawCard (g, filterR, "FILTER", T, lnf);
     drawCard (g, delayR, "DELAY", T, lnf);
     drawCard (g, roomR, "ROOM", T, lnf);
     drawCard (g, outR, "OUT", T, lnf);
@@ -1989,7 +2003,7 @@ void ChopperEditor::paintContent (Graphics& g)
 
     // Ausgangsmeter
     {
-        auto m = Rectangle<float> ((float) outR.getX() + 34.0f, (float) outR.getY() + 120.0f, (float) outR.getWidth() - 62.0f, 92.0f);
+        auto m = Rectangle<float> ((float) outR.getX() + 34.0f, (float) outR.getY() + 108.0f, (float) outR.getWidth() - 62.0f, 92.0f);
         auto bar = [&] (float y, float peak)
         {
             auto r = Rectangle<float> (m.getX(), y, m.getWidth(), 10.0f);

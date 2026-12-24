@@ -56,8 +56,6 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
         l.add (std::make_unique<AudioParameterFloat> (pid (ch (i, "dec")), n + "Decay", NormalisableRange<float> (0.02f, 4.0f, 0.0f, 0.4f), 4.0f,
                                                       AudioParameterFloatAttributes().withStringFromValueFunction (decStr)));
         l.add (std::make_unique<AudioParameterBool> (pid (ch (i, "rev")), n + "Reverse", false));
-        l.add (std::make_unique<AudioParameterFloat> (pid (ch (i, "res")), n + "Resonance", NormalisableRange<float> (0.0f, 1.0f), 0.15f,
-                                                      AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
     }
 
     // Transient
@@ -125,7 +123,7 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
     for (int i = 0; i < cq::kPatterns; ++i)
     {
         const String n = String ("Pattern ") + String::charToString ((juce_wchar) ('A' + i)) + " ";
-        l.add (std::make_unique<AudioParameterChoice> (pid (patId (i, "rate")), n + "Rate", rateNames(), 4));
+        l.add (std::make_unique<AudioParameterChoice> (pid (patId (i, "rate")), n + "Rate", rateNames(), 2));
         l.add (std::make_unique<AudioParameterInt> (pid (patId (i, "len")), n + "Steps", 1, cq::kSteps, cq::kSteps));
     }
     l.add (std::make_unique<AudioParameterFloat> (pid ("swing"), "Swing", NormalisableRange<float> (0.5f, 0.75f), 0.5f,
@@ -135,6 +133,15 @@ AudioProcessorValueTreeState::ParameterLayout ChopperProcessor::createLayout()
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
     l.add (std::make_unique<AudioParameterFloat> (pid ("chop_dens"), "Chop Density", NormalisableRange<float> (0.0f, 1.0f), 0.5f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    // 2.0: FILTER fuer alle Pads (Tiefpass pro Schlag, die FILTER-Spur senkt ihn pro Step)
+    l.add (std::make_unique<AudioParameterFloat> (pid ("f_cut"), "Filter Cutoff", NormalisableRange<float> (40.0f, 20000.0f, 0.0f, 0.25f), 20000.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v >= 19900.0f ? String ("OPEN") : (v >= 1000.0f ? String (v / 1000.0f, 1) + " kHz" : String (roundToInt (v)) + " Hz"); })));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("f_res"), "Filter Resonance", NormalisableRange<float> (0.0f, 1.0f), 0.15f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction (pct)));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("f_env"), "Filter Envelope", NormalisableRange<float> (0.0f, 1.0f), 0.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return "+" + String (v * 6.0f, 1) + " oct"; })));
+    l.add (std::make_unique<AudioParameterFloat> (pid ("f_dec"), "Filter Envelope Decay", NormalisableRange<float> (0.01f, 2.0f, 0.0f, 0.4f), 0.25f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v < 1.0f ? String (roundToInt (v * 1000.0f)) + " ms" : String (v, 2) + " s"; })));
     l.add (std::make_unique<AudioParameterChoice> (pid ("x_bars"), "Export Bars", StringArray { "1", "2", "4", "8" }, 2));
     l.add (std::make_unique<AudioParameterFloat> (pid ("bpm"), "Tempo (without DAW)", NormalisableRange<float> (60.0f, 200.0f, 0.1f), 120.0f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1); })));
@@ -172,7 +179,7 @@ ChopperProcessor::ChopperProcessor()
                            apvts.getRawParameterValue (ch (i, "vol")), apvts.getRawParameterValue (ch (i, "grp")),
                            apvts.getRawParameterValue (ch (i, "pitch")), apvts.getRawParameterValue (ch (i, "pan")),
                            apvts.getRawParameterValue (ch (i, "att")), apvts.getRawParameterValue (ch (i, "dec")),
-                           apvts.getRawParameterValue (ch (i, "rev")), apvts.getRawParameterValue (ch (i, "res")) };
+                           apvts.getRawParameterValue (ch (i, "rev")) };
     auto P = [this] (const char* id) { return apvts.getRawParameterValue (id); };
     pTrOn = P ("tr_on"); pTrAtt = P ("tr_att"); pTrSus = P ("tr_sus");
     pDlTime = P ("dl_time"); pDlFb = P ("dl_fb"); pDlTone = P ("dl_tone"); pDlRet = P ("dl_ret"); pDlPp = P ("dl_pp");
@@ -182,6 +189,7 @@ ChopperProcessor::ChopperProcessor()
     pMode = P ("mode"); pSens = P ("sens"); pBars = P ("bars"); pSlices = P ("slices"); pSnap = P ("snap");
 
     pSeqOn = P ("seq_on"); pSeqTrig = P ("seq_trig"); pSeqPat = P ("seq_pat"); pSwing = P ("swing"); pOrder = P ("order");
+    pFCut = P ("f_cut"); pFRes = P ("f_res"); pFEnv = P ("f_env"); pFDec = P ("f_dec");
     pChopAmt = P ("chop_amt"); pChopDens = P ("chop_dens"); pXBars = P ("x_bars"); pBpm = P ("bpm");
     pKickOn = P ("k_on"); pKickPat = P ("k_pat"); pKickTune = P ("k_tune"); pKickDecay = P ("k_decay"); pKickPunch = P ("k_punch");
     pKickClick = P ("k_click"); pKickGhost = P ("k_ghost"); pKickFill = P ("k_fill"); pKickLvl = P ("k_lvl");
@@ -556,7 +564,7 @@ std::array<bool, cq::kPatterns> ChopperProcessor::originalFlags() const
 // Nach einem Loop-Wechsel: ORIGINAL bleibt ORIGINAL (neuer Loop, passende RATE)
 void ChopperProcessor::followOriginals (const std::array<bool, cq::kPatterns>& was)
 {
-    static const int rateFor[4] = { 4, 2, 1, 0 };
+    static const int rateFor[4] = { 4, 2, 2, 2 };   // 1 Takt: 1/16, sonst 1/8 (nie langsamer)
     for (int i = 0; i < cq::kPatterns; ++i)
         if (was[(size_t) i])
         {
@@ -779,7 +787,7 @@ void ChopperProcessor::originalPattern (int pat)
     patFresh = false;
     storePattern (pat, loopAsPattern());
     // 16 Steps = ganzer Loop: 1 Takt 1/16, 2 Takte 1/8, 4 Takte 1/4, 8 Takte 1/2
-    static const int rateFor[4] = { 4, 2, 1, 0 };
+    static const int rateFor[4] = { 4, 2, 2, 2 };   // 1 Takt: 1/16, sonst 1/8 (nie langsamer)
     auto* r = apvts.getParameter (patId (pat, "rate"));
     r->setValueNotifyingHost (r->convertTo0to1 ((float) rateFor[jlimit (0, 3, roundToInt (pBars->load()))]));
     auto* n = apvts.getParameter (patId (pat, "len"));
@@ -863,11 +871,11 @@ void ChopperProcessor::seedPatterns()
     storePattern (1, cq::makeRandom (o, n, 0.35f, 0x51a7u));
     storePattern (2, cq::makeRandom (o, n, 0.55f, 0x77c3u));
     storePattern (3, cq::makeRandom (o, n, 0.8f, 0x1d0fu));
-    static const int rateFor[4] = { 4, 2, 1, 0 };
+    static const int rateFor[4] = { 4, 2, 2, 2 };   // 1 Takt: 1/16, sonst 1/8 (nie langsamer)
     for (int i = 1; i < cq::kPatterns; ++i)
     {
         auto* r = apvts.getParameter (patId (i, "rate"));
-        r->setValueNotifyingHost (r->convertTo0to1 ((float) jmax (4, rateFor[jlimit (0, 3, roundToInt (pBars->load()))])));
+        r->setValueNotifyingHost (r->convertTo0to1 (2.0f));   // B bis D: 1/8
     }
     patUndo.clear();
     patFresh = true;
@@ -1165,7 +1173,7 @@ ChopperProcessor::Voice* ChopperProcessor::startVoice (int chan, int slice, floa
     const auto& pc = cp[(size_t) chan];
     if (pc.rev->load() > 0.5f) { v.dir = -1; v.pos = (double) jmax (v.start, jmin (v.end, d.length()) - 2); }
     v.attLen = (float) (sr * 0.001 * pc.att->load());
-    v.cutHz = 0.0f; v.s1L = v.s2L = v.s1R = v.s2R = 0.0f;
+    v.cutMul = 1.0f; v.s1L = v.s2L = v.s1R = v.s2R = 0.0f;
     const float dec = pc.dec->load();
     v.decLen = dec >= 3.99f ? 0.0f : (float) (sr * dec);
     padHits[(size_t) chan].fetch_add (1);
@@ -1184,6 +1192,7 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
     const float fadeInLen = (float) (sr * 0.001), fadeOutLen = (float) (d.sampleRate * 0.003);
     const float invSr = (float) (1.0 / sr);
     const bool bounceOn = pBounce->load() > 0.5f && pGate->load() > 0.5f;
+    const float fCut = pFCut->load(), fRes = pFRes->load(), fEnv = pFEnv->load(), fDecLen = jmax (1.0f, (float) sr * pFDec->load() / 3.0f);
 
     for (auto& v : voices)
     {
@@ -1193,14 +1202,19 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
         // Pitch des Kanals (Varispeed, wie beim alten Hardware-Sampler): live aus dem Regler
         v.step = d.sampleRate / sr * std::exp2 ((double) (cp[(size_t) v.chan].pitch->load() + v.pitch) / 12.0);
         // FILTER des Schlags: Tiefpass (State Variable, 12 dB) mit RESO des Pads
-        const bool filt = v.cutHz > 0.0f;
-        float fg = 0.0f, fk = 0.0f, fa1 = 0.0f, fa2 = 0.0f, fa3 = 0.0f;
-        if (filt)
+        // FILTER: CUTOFF der Karte mal FILTER-Spur, die Huellkurve oeffnet ihn am Anfang jedes Schlags
+        const float baseCut = fCut * v.cutMul;
+        const bool filt = baseCut < 19500.0f || fEnv > 0.001f;
+        float fg = 0.0f, fa1 = 0.0f, fa2 = 0.0f, fa3 = 0.0f;
+        const float fk = 2.0f - 1.85f * fRes;
+        auto coeffs = [&] (int age)
         {
-            fg = std::tan (MathConstants<float>::pi * jmin (v.cutHz, (float) sr * 0.45f) / (float) sr);
-            fk = 2.0f - 1.85f * cp[(size_t) v.chan].res->load();
+            float hz = baseCut;
+            if (fEnv > 0.001f) hz *= std::exp2 (fEnv * 6.0f * std::exp (-(float) age / fDecLen));
+            fg = std::tan (MathConstants<float>::pi * jlimit (20.0f, (float) sr * 0.45f, hz) / (float) sr);
             fa1 = 1.0f / (1.0f + fg * (fg + fk)); fa2 = fg * fa1; fa3 = fg * fa2;
-        }
+        };
+        if (filt) coeffs (v.age);
         for (int i = 0; i < n; ++i)
         {
             if (v.life >= 0.0 && ! v.stopping && (v.life -= 1.0) < 0.0)
@@ -1267,6 +1281,7 @@ void ChopperProcessor::renderVoices (const SampleData& d, int offset, int n)
             }
             if (filt)
             {
+                if (fEnv > 0.001f && (v.age & 15) == 0) coeffs (v.age);
                 auto tick = [&] (float x, float& s1, float& s2)
                 {
                     const float v3 = x - s2, v1 = fa1 * s1 + fa2 * v3, v2 = s2 + fa2 * s1 + fa3 * v3;
@@ -1466,13 +1481,13 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             const int slice = ready ? d->sliceFor (h.pad) : -1;
             if (slice < 0) continue;
             // Velocity wirkt wie ein Lautstaerkeregler: 64 = -12 dB
-            const float vel = 1.0f - pVel->load() * (1.0f - h.vel * h.vel);
+            const float vel = 1.0f - pVel->load() * (1.0f - velGain (h.vel));
             if (auto* v = startVoice (h.pad, slice, vel, *d))
             {
                 v->life = h.life;   // < 0: Slice spielt aus (One-Shot)
                 v->pitch = (float) h.pitch;
                 // FILTER des Schlags: 0 offen, 31 = 200 Hz
-                v->cutHz = h.cut > 0 ? (float) (20000.0 * std::pow (0.01, h.cut / 31.0)) : 0.0f;
+                v->cutMul = (float) std::pow (0.01, h.cut / 31.0);   // FILTER-Spur: bis 2 Dekaden unter CUTOFF
             }
         }
         renderPart (upTo);
@@ -1521,7 +1536,7 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             // C1 bis D#2 spielen die 16 Pads
             const int slice = d->sliceFor (pad);
             const float mv = m.getFloatVelocity();
-            const float vel = 1.0f - pVel->load() * (1.0f - mv * mv);
+            const float vel = 1.0f - pVel->load() * (1.0f - velGain (mv));
             if (slice >= 0)
             {
                 if (auto* v = startVoice (pad, slice, vel, *d)) v->note = m.getNoteNumber();

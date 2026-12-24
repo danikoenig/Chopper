@@ -261,9 +261,11 @@ private:
         int fadeMode = 0;     // (1.x) FADE
         double total = -1.0;
         float attLen = 0.0f, decLen = 0.0f;
-        float cutHz = 0.0f, s1L = 0.0f, s2L = 0.0f, s1R = 0.0f, s2R = 0.0f;   // FILTER des Schlags   // ATTACK und DECAY des Pads in Samples, decLen 0 = ganze Slice
+        float cutMul = 1.0f, s1L = 0.0f, s2L = 0.0f, s1R = 0.0f, s2R = 0.0f;   // FILTER-Spur des Schlags (Faktor auf CUTOFF)   // ATTACK und DECAY des Pads in Samples, decLen 0 = ganze Slice
     };
     Voice* startVoice (int chan, int slice, float velocity, const SampleData& d);
+    // Velocity in Lautstaerke: 127 = 0 dB, 64 = -10 dB, 1 = -20 dB (bleibt auch tief noch hoerbar)
+    static float velGain (float v) { return juce::Decibels::decibelsToGain (-20.0f * (1.0f - juce::jlimit (0.0f, 1.0f, v))); }
     void renderVoices (const SampleData& d, int offset, int n);
 
     // A / B und Vorhoeren
@@ -347,12 +349,12 @@ private:
 
     struct ChanParams { std::atomic<float>* color; std::atomic<float>* dly; std::atomic<float>* rm;
                         std::atomic<float>* gain; std::atomic<float>* vol; std::atomic<float>* grp; std::atomic<float>* pitch;
-                        std::atomic<float>* pan; std::atomic<float>* att; std::atomic<float>* dec; std::atomic<float>* rev; std::atomic<float>* res; };
+                        std::atomic<float>* pan; std::atomic<float>* att; std::atomic<float>* dec; std::atomic<float>* rev; };
     std::array<ChanParams, ChopperIds::numPads> cp {};
     std::atomic<float> *pTrOn, *pTrAtt, *pTrSus, *pDlTime, *pDlFb, *pDlTone, *pDlRet, *pDlPp,
                        *pDlAll = nullptr, *pRmAll = nullptr, *pRmSize, *pRmDecay, *pRmTone, *pRmRet, *pClOn, *pClHard, *pClDrive, *pClMix, *pOut, *pVel, *pGate, *pBounce, *pMono = nullptr,
                        *pMode, *pSens, *pBars, *pSlices, *pSnap,
-                       *pSeqOn, *pSeqTrig, *pSeqPat, *pSwing, *pOrder, *pChopAmt, *pChopDens, *pXBars, *pBpm,
+                       *pSeqOn, *pSeqTrig, *pSeqPat, *pSwing, *pOrder, *pChopAmt, *pChopDens, *pFCut = nullptr, *pFRes = nullptr, *pFEnv = nullptr, *pFDec = nullptr, *pXBars, *pBpm,
                        *pKickOn, *pKickPat, *pKickTune, *pKickDecay, *pKickPunch, *pKickClick, *pKickGhost, *pKickFill, *pKickLvl;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChopperProcessor)

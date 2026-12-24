@@ -141,6 +141,7 @@ int main (int argc, char** argv)
         setp (p, "mode", 1.0f); setp (p, "bars", 0.0f); setp (p, "vel", 0.0f); setp (p, "cl_on", 0.0f);
         check (p.loadFile (loop), "Loop laden");
         bool id = true; for (int i = 0; i < 16; ++i) id &= p.getCell (0, i, i).on;
+        check ((int) p.apvts.getRawParameterValue ("p2_rate")->load() == 2, "Neue Patterns laufen in 1/8");
         check (id && ! (p.getPattern (1) == p.getPattern (0)) && ! (p.getPattern (3) == p.getPattern (1)), "Erster Loop: A Original, B-D gewuerfelt");
 
         AudioBuffer<float> o (2, 480); MidiBuffer m;
@@ -211,6 +212,13 @@ int main (int argc, char** argv)
             int lastF = 0, lastU = 0; for (int i = 0; i < 24000; ++i) { if (std::abs (full.getSample (0, i)) > 1e-3f) lastF = i; if (std::abs (up.getSample (0, i)) > 1e-3f) lastU = i; }
             std::printf ("      PITCH +12: Slice klingt %d statt %d Samples\n", lastU, lastF);
             check (std::abs (lastU * 2 - lastF) < 400, "PITCH der Zelle: eine Oktave hoeher, halb so lang");
+            // FILTER-Karte: CUTOFF fuer alle, ENVELOPE oeffnet am Anfang
+            auto hf = [] (const AudioBuffer<float>& x, int a0, int n) { double h = 0; for (int i = a0 + 1; i < a0 + n; ++i) h += std::abs (x.getSample (0, i) - x.getSample (0, i - 1)); return h; };
+            setp (p, "f_cut", 80.0f); auto lowCut = rec1 (-1, 0);
+            setp (p, "f_env", 1.0f); setp (p, "f_dec", 0.05f); auto envd = rec1 (-1, 0);
+            setp (p, "f_cut", 20000.0f); setp (p, "f_env", 0.0f);
+            std::printf ("      CUTOFF 80 Hz (Ton 300 Hz): Hoehen %.0f %%, mit ENVELOPE am Anfang %.0f %%\n", 100.0 * hf (lowCut, 0, 1500) / hf (full, 0, 1500), 100.0 * hf (envd, 0, 1500) / hf (full, 0, 1500));
+            check (hf (lowCut, 0, 1500) < hf (full, 0, 1500) * 0.3 && hf (envd, 0, 1500) > hf (lowCut, 0, 1500) * 2.0, "FILTER-Karte: CUTOFF und ENVELOPE");
             setp (p, "seq_pat", 0.0f);
         }
 
@@ -249,7 +257,7 @@ int main (int argc, char** argv)
             }
             const float db = Decibels::gainToDecibels (pk[1] / pk[0]);
             std::printf ("      Velocity 64 gegen 127: %.1f dB\n", db);
-            check (db < -10.5f && db > -13.5f, "Velocity wirkt kraeftig");
+            check (db < -9.0f && db > -11.0f, "Velocity: 64 = -10 dB, auch tiefe Werte bleiben hoerbar");
             setp (p, "vel", 0.0f);
         }
 
