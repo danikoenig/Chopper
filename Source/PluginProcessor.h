@@ -162,6 +162,7 @@ public:
     static constexpr int patFirstNote = 52;     // E2..G2 = Pattern A..D
     cq::Cell getCell (int pat, int pad, int step) const { return cq::Cell::unpack (seqSteps[(size_t) pat][(size_t) (pad * cq::kSteps + step)].load()); }
     void setCell (int pat, int pad, int step, const cq::Cell& c);
+    bool isMono() const { return pMono != nullptr && pMono->load() < 0.5f; }
     void previewPad (int pad) { previewStopRequest.store (false); previewStepRequest.store (pad); }
     int usedPads() const;                       // Pads mit Slice
     // Spuren (wie OXI ONE): Wert pro Step und eigene Laenge

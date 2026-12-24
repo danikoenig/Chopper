@@ -184,6 +184,7 @@ private:
     void paintLane (juce::Graphics&);
     void laneSet (int step, float y, bool add);
     float laneValue (int v) const;
+    void clearColumnForMono (int pat, int pad, int st);
     juce::String laneText (int v) const;
     juce::Rectangle<float> lenButton (bool plus) const;
     float valueAtY (float y) const { return juce::jlimit (0.0f, 1.0f, 1.0f - (y - 4.0f) / ((float) getHeight() - 8.0f)); }

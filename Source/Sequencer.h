@@ -119,6 +119,26 @@ inline float beatWeight (int st)
 }
 
 // Eine Zeile wuerfeln. Ein Pad, das im Original oft vorkommt, bekommt mehr Schlaege
+// MONO: das Pad, das auf diesem Step klingt (hoechste Nummer), -1 = keins
+inline int monoPad (const Pattern& p, int st)
+{
+    for (int pad = kPads - 1; pad >= 0; --pad) if (cell (p, pad, st).on) return pad;
+    return -1;
+}
+
+// MONO: pro Step nur einen Schlag behalten (zufaellig gewaehlt)
+inline void thinToMono (Pattern& p, Rng& r)
+{
+    for (int st = 0; st < kSteps; ++st)
+    {
+        int on[kPads], n = 0;
+        for (int pad = 0; pad < kPads; ++pad) if (cell (p, pad, st).on) on[n++] = pad;
+        if (n < 2) continue;
+        const int keep = on[r.i (n)];
+        for (int i = 0; i < n; ++i) if (on[i] != keep) cell (p, on[i], st).on = false;
+    }
+}
+
 inline void randomRow (Pattern& p, const Pattern& orig, int pad, float density, Rng& r)
 {
     int inOrig = 0;
@@ -204,6 +224,7 @@ struct Config
 {
     const Pattern* pattern = nullptr;
     bool seq = true, kick = false, gate = false;
+    bool mono = false;        // MONO: pro Step spielt nur der Schlag mit der hoechsten Pad-Nummer
     int rate = 4, len = kSteps, order = kFwd;
     float swing = 0.5f;       // 0.5 gerade .. 0.75
     int kickPat = 0, fillBars = 0;
@@ -259,8 +280,10 @@ inline void collect (const Config& c, double b0, double b1, double spb, int base
             const auto& P = *c.pattern;
             auto lv = [&] (int l) { return P.value (l, stepIndex (k, P.laneLen[(size_t) l], c.order)); };
             const int vel = lv (kVel), gate = lv (kGate), chance = lv (kChance), ratchet = std::clamp (lv (kRatchet), 1, 4), cut = lv (kCut), pitch = lv (kPitch);
+            const int only = c.mono ? monoPad (P, idx) : -1;
             for (int pad = 0; pad < kPads; ++pad)
             {
+                if (c.mono && pad != only) continue;
                 const auto& s = cell (P, pad, idx);
                 if (! s.on || (chance < 100 && (int) (hash32 (k * kPads + pad, 23u) % 100u) >= chance)) continue;
                 const double sub = rb / ratchet;

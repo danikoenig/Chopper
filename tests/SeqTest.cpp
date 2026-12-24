@@ -80,6 +80,23 @@ int main (int argc, char** argv)
         int p2 = 0, p9 = 0; for (auto& x : v) { p2 += x.pad == 2; p9 += x.pad == 9; }
         std::printf ("      CHANCE 50 %%: %d von 256, RATCHET 4: %d von 64\n", p2, p9);
         check (p2 > 160 && p2 < 205 && p9 == 64, "CHANCE und RATCHET pro Step (Step 4: beide Pads mit RATCHET 4)");
+        {
+            // MONO: drei Schlaege auf einem Step, nur der mit der hoechsten Pad-Nummer spielt
+            cq::Pattern m; cq::cell (m, 4, 6).on = cq::cell (m, 7, 6).on = cq::cell (m, 9, 6).on = true; cq::cell (m, 1, 0).on = true;
+            cq::Config cm; cm.pattern = &m; cm.rate = 4; cm.mono = true;
+            std::vector<cq::Hit> mv; mv.reserve (256);
+            cq::collect (cm, 0.0, 4.0, 1000.0, 0, 4000, mv);
+            bool ok = mv.size() == 2; for (auto& x : mv) ok &= (x.step == 6 ? x.pad == 9 : x.pad == 1);
+            cm.mono = false; mv.clear(); cq::collect (cm, 0.0, 4.0, 1000.0, 0, 4000, mv);
+            check (ok && mv.size() == 4, "MONO: pro Step nur ein Schlag (hoechstes Pad), POLY spielt alle");
+            int worst = 0;
+            for (std::uint32_t sd = 1; sd <= 50; ++sd)
+            {
+                auto r = cq::makeRandom (o, 16, 0.9f, sd); cq::Rng rg (sd); cq::thinToMono (r, rg);
+                for (int st = 0; st < 16; ++st) { int n = 0; for (int pad = 0; pad < 16; ++pad) n += cq::cell (r, pad, st).on; worst = std::max (worst, n); }
+            }
+            check (worst == 1, "RANDOM in MONO: hoechstens ein Schlag pro Step");
+        }
         // eigene Laenge: Velocity-Spur 3 Steps lang gegen ein 16er-Pattern
         {
             cq::Pattern w;

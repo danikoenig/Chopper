@@ -799,7 +799,9 @@ void ChopperProcessor::randomPattern (int pat)
     pushPatternUndo();
     patFresh = false;
     chopSeed = cq::hash32 ((int64) chopSeed, 5u) | 1u;
-    storePattern (pat, cq::makeRandom (loopAsPattern(), usedPads(), pChopDens->load(), chopSeed));
+    auto p = cq::makeRandom (loopAsPattern(), usedPads(), pChopDens->load(), chopSeed);
+    if (isMono()) { cq::Rng r (chopSeed ^ 0x9e37u); cq::thinToMono (p, r); }
+    storePattern (pat, p);
 }
 
 void ChopperProcessor::randomRow (int pat, int pad)
@@ -810,6 +812,12 @@ void ChopperProcessor::randomRow (int pat, int pad)
     cq::Rng r (chopSeed);
     auto p = getPattern (pat);
     cq::randomRow (p, loopAsPattern(), pad, jmax (0.3f, pChopDens->load()), r);
+    // MONO: die neue Zeile nur dort, wo noch kein anderes Pad spielt
+    if (isMono())
+        for (int st = 0; st < cq::kSteps; ++st)
+            if (cq::cell (p, pad, st).on)
+                for (int o = 0; o < cq::kPads; ++o)
+                    if (o != pad && cq::cell (p, o, st).on) { cq::cell (p, pad, st).on = false; break; }
     storePattern (pat, p);
 }
 
@@ -895,6 +903,7 @@ cq::Config ChopperProcessor::seqConfig (int pat, cq::Pattern& buffer) const
     c.seq = pSeqOn->load() > 0.5f;
     c.gate = pGate->load() > 0.5f;
     c.kick = false;
+    c.mono = isMono();
     return c;
 }
 

@@ -865,6 +865,7 @@ void StepGrid::paint (Graphics& g)
     const auto p = ed.proc.getPattern (pat);
     const int len = roundToInt (ed.proc.apvts.getRawParameterValue (patId (pat, "len"))->load());
     const int now = ed.proc.shownStep.load();
+    const bool mono = ed.proc.isMono();
     const int sel = ed.selectedPad();
     auto d = ed.proc.getData();
     for (int pad = 0; pad < 16; ++pad)
@@ -905,11 +906,13 @@ void StepGrid::paint (Graphics& g)
             g.fillRoundedRectangle (r, 3.0f);
             if (c.on)
             {
+                // MONO: Schlaege, die nicht klingen (ein hoeheres Pad spielt auf diesem Step), grau
+                const bool muted = mono && cq::monoPad (p, st) != pad;
                 // Hoehe = Velocity dieses Steps (wenn die Spur so lang ist wie das Pattern)
                 float f = p.laneLen[cq::kVel] == len ? (float) p.value (cq::kVel, st) / 127.0f : 1.0f;
                 const int rat = p.laneLen[cq::kRatchet] == len ? p.value (cq::kRatchet, st) : 1;
                 const auto fr = r.withTrimmedTop (r.getHeight() * (1.0f - jmax (0.18f, f)));
-                g.setColour (col.withAlpha (beyond ? 0.25f : (st == now ? 1.0f : 0.85f)));
+                g.setColour (muted ? T.textDim.withAlpha (0.3f) : col.withAlpha (beyond ? 0.25f : (st == now ? 1.0f : 0.85f)));
                 g.fillRoundedRectangle (fr, 3.0f);
                 if (rat > 1)
                 {
@@ -1032,8 +1035,10 @@ void StepGrid::paintLane (Graphics& g)
         if (llen == len)
         {
             hit = false;
+            const int mp = cq::monoPad (p, st);
             for (int pad = 0; pad < 16; ++pad)
-                if (cq::cell (p, pad, st).on) { hit = true; col = padColour (T, pad, d != nullptr ? d->sliceFor (pad) : -1); break; }
+                if (cq::cell (p, pad, st).on && (! ed.proc.isMono() || pad == mp))
+                { hit = true; col = padColour (T, pad, d != nullptr ? d->sliceFor (pad) : -1); break; }
         }
         const int v = p.value (lane, st);
         const float fv = jmax (0.03f, laneValue (v));
@@ -1166,8 +1171,22 @@ void StepGrid::mouseDown (const MouseEvent& e)
     if (paintOn) c = cq::Cell { true };
     else c.on = false;
     proc.setCell (pat, pad, st, c);
+    if (paintOn) clearColumnForMono (pat, pad, st);
     touched.push_back (pad * 16 + st);
     if (paintOn) proc.previewPad (pad);
+}
+
+// MONO: ein neuer Schlag loescht die anderen Schlaege in dieser Spalte
+void StepGrid::clearColumnForMono (int pat, int pad, int st)
+{
+    if (! ed.proc.isMono()) return;
+    for (int o = 0; o < 16; ++o)
+        if (o != pad && ed.proc.getCell (pat, o, st).on)
+        {
+            auto c = ed.proc.getCell (pat, o, st);
+            c.on = false;
+            ed.proc.setCell (pat, o, st, c);
+        }
 }
 
 void StepGrid::mouseDrag (const MouseEvent& e)
@@ -1185,6 +1204,7 @@ void StepGrid::mouseDrag (const MouseEvent& e)
         if (c.on == paintOn) return;
         if (paintOn) c = cq::Cell { true }; else c.on = false;
         proc.setCell (pat, pad, st, c);
+        if (paintOn) clearColumnForMono (pat, pad, st);
         return;
     }
     if (editing)
