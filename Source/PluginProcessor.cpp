@@ -689,6 +689,12 @@ void ChopperProcessor::initAll()
 void ChopperProcessor::storePattern (int pat, const cq::Pattern& p)
 {
     for (int i = 0; i < cq::kCells; ++i) seqSteps[(size_t) pat][(size_t) i].store (p[(size_t) i].pack());
+    auto& L = seqLanes[(size_t) pat];
+    for (int l = 0; l < cq::kLanes; ++l)
+    {
+        for (int st = 0; st < cq::kSteps; ++st) L[(size_t) (l * cq::kSteps + st)].store (jlimit (cq::laneMin (l), cq::laneMax (l), p.value (l, st)));
+        L[(size_t) (cq::kLanes * cq::kSteps + l)].store (jlimit (1, cq::kSteps, p.laneLen[(size_t) l]));
+    }
     ++patVersion;
 }
 
@@ -696,7 +702,32 @@ cq::Pattern ChopperProcessor::getPattern (int pat) const
 {
     cq::Pattern p;
     for (int i = 0; i < cq::kCells; ++i) p[(size_t) i] = cq::Cell::unpack (seqSteps[(size_t) pat][(size_t) i].load());
+    for (int l = 0; l < cq::kLanes; ++l)
+    {
+        for (int st = 0; st < cq::kSteps; ++st) p.lane[(size_t) l][(size_t) st] = getLane (pat, l, st);
+        p.laneLen[(size_t) l] = getLaneLen (pat, l);
+    }
     return p;
+}
+
+void ChopperProcessor::setLane (int pat, int lane, int step, int value)
+{
+    patFresh = false;
+    seqLanes[(size_t) pat][(size_t) (lane * cq::kSteps + step)].store (jlimit (cq::laneMin (lane), cq::laneMax (lane), value));
+    ++patVersion;
+}
+
+void ChopperProcessor::setLaneLen (int pat, int lane, int len)
+{
+    patFresh = false;
+    seqLanes[(size_t) pat][(size_t) (cq::kLanes * cq::kSteps + lane)].store (jlimit (1, cq::kSteps, len));
+    ++patVersion;
+}
+
+void ChopperProcessor::resetLane (int pat, int lane)
+{
+    for (int st = 0; st < cq::kSteps; ++st) setLane (pat, lane, st, cq::laneDefault (lane));
+    setLaneLen (pat, lane, cq::kSteps);
 }
 
 void ChopperProcessor::setCell (int pat, int pad, int step, const cq::Cell& c)
@@ -1376,10 +1407,13 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
                 expectedBeat = b1;
                 freeBeat = b1;
                 const double rb = cq::kRateBeats[jlimit (0, cq::kRates - 1, cfg.rate)];
-                shownStep.store (cfg.seq ? cq::stepIndex ((int64) std::floor (b1 / rb), cfg.len, cfg.order) : -1);
+                const auto kNow = (int64) std::floor (b1 / rb);
+                shownStep.store (cfg.seq ? cq::stepIndex (kNow, cfg.len, cfg.order) : -1);
+                for (int l = 0; l < cq::kLanes; ++l)
+                    shownLaneStep[(size_t) l].store (cfg.seq ? cq::stepIndex (kNow, pbuf.laneLen[(size_t) l], cfg.order) : -1);
                 shownKick.store ((int) cq::floorMod ((int64) std::floor (b1 * 4.0), 16));
             }
-            else { shownStep.store (-1); shownKick.store (-1); }
+            else { shownStep.store (-1); shownKick.store (-1); for (auto& x : shownLaneStep) x.store (-1); }
             wasRunning = running;
             wasHost = running && playing;
             at = upTo;
@@ -1854,7 +1888,10 @@ void ChopperProcessor::getStateInformation (MemoryBlock& destData)
         {
             StringArray v;
             for (int i = 0; i < cq::kCells; ++i) v.add (String ((int64) seqSteps[(size_t) p][(size_t) i].load()));
+            StringArray lv;
+            for (auto& x : seqLanes[(size_t) p]) lv.add (String (x.load()));
             sq.setProperty ("p" + String (p), v.joinIntoString (","), nullptr);
+            sq.setProperty ("l" + String (p), lv.joinIntoString (","), nullptr);
         }
         sq.setProperty ("fresh", patFresh, nullptr);
         state.appendChild (sq, nullptr);
@@ -1985,6 +2022,13 @@ void ChopperProcessor::setStateInformation (const void* bytes, int size)
             cq::Pattern pt;
             if (v.size() == cq::kCells)   // 1.x-Patterns passen nicht ins Grid
                 for (int i = 0; i < cq::kCells; ++i) pt[(size_t) i] = cq::Cell::unpack ((std::uint32_t) v[i].getLargeIntValue());
+            auto lv = StringArray::fromTokens (sq.getProperty ("l" + String (p)).toString(), ",", "");
+            if (lv.size() == cq::kLanes * cq::kSteps + cq::kLanes)
+                for (int l = 0; l < cq::kLanes; ++l)
+                {
+                    for (int st = 0; st < cq::kSteps; ++st) pt.lane[(size_t) l][(size_t) st] = lv[l * cq::kSteps + st].getIntValue();
+                    pt.laneLen[(size_t) l] = lv[cq::kLanes * cq::kSteps + l].getIntValue();
+                }
             storePattern (p, pt);
         }
         patFresh = sq.getProperty ("fresh", false);

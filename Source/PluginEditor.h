@@ -182,8 +182,9 @@ private:
     // Spalten-Editor (wie beim OXI ONE): eine Spalte pro Step, unten wenig, oben viel
     void paintLane (juce::Graphics&);
     void laneSet (int step, float y, bool add);
-    float laneValue (const cq::Cell& c) const;
-    juce::String laneText (const cq::Cell& c) const;
+    float laneValue (int v) const;
+    juce::String laneText (int v) const;
+    juce::Rectangle<float> lenButton (bool plus) const;
     float valueAtY (float y) const { return juce::jlimit (0.0f, 1.0f, 1.0f - (y - 4.0f) / ((float) getHeight() - 8.0f)); }
     int lastLaneStep = -1;
     float lastLaneY = 0.0f;

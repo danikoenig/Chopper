@@ -48,7 +48,34 @@ struct Cell
     }
 };
 constexpr int kCells = kPads * kSteps;
-using Pattern = std::array<Cell, kCells>;
+
+// Spuren wie beim OXI ONE: Werte pro Step (nicht pro Pad), jede Spur mit eigener Laenge
+enum Lane { kVel = 0, kGate, kChance, kRatchet, kCut, kPitch, kLanes };
+inline int laneDefault (int lane)
+{
+    static const int d[kLanes] = { 127, 0, 100, 1, 0, 0 };   // Velocity 127, Gate FULL, Chance 100 %, Ratchet 1, Filter offen, Pitch 0
+    return d[std::clamp (lane, 0, kLanes - 1)];
+}
+inline int laneMin (int lane) { static const int m[kLanes] = { 1, 0, 0, 1, 0, -24 };  return m[lane]; }
+inline int laneMax (int lane) { static const int m[kLanes] = { 127, 15, 100, 4, 31, 24 }; return m[lane]; }
+
+struct Pattern
+{
+    std::array<Cell, kCells> cells {};
+    std::array<std::array<int, kSteps>, kLanes> lane {};
+    std::array<int, kLanes> laneLen {};
+    Pattern() { resetLanes(); }
+    void resetLane (int l) { lane[(size_t) l].fill (laneDefault (l)); laneLen[(size_t) l] = kSteps; }
+    void resetLanes() { for (int l = 0; l < kLanes; ++l) resetLane (l); }
+    Cell& operator[] (size_t i) { return cells[i]; }
+    const Cell& operator[] (size_t i) const { return cells[i]; }
+    auto begin() { return cells.begin(); }
+    auto end() { return cells.end(); }
+    auto begin() const { return cells.begin(); }
+    auto end() const { return cells.end(); }
+    bool operator== (const Pattern& o) const { return cells == o.cells && lane == o.lane && laneLen == o.laneLen; }
+    int value (int l, int i) const { return lane[(size_t) l][(size_t) i]; }
+};
 inline Cell& cell (Pattern& p, int pad, int step) { return p[(size_t) (pad * kSteps + step)]; }
 inline const Cell& cell (const Pattern& p, int pad, int step) { return p[(size_t) (pad * kSteps + step)]; }
 
@@ -105,8 +132,6 @@ inline void randomRow (Pattern& p, const Pattern& orig, int pad, float density, 
         if (cell (orig, pad, st).on) prob = std::max (prob, 0.55f + 0.4f * density);
         if (r.f() >= prob) continue;
         c.on = true;
-        c.vel = std::clamp ((int) (70.0f + 57.0f * beatWeight (st) * (0.7f + 0.3f * r.f())), 1, 127);
-        if (r.f() < 0.06f * density) c.ratchet = 2;
     }
 }
 
@@ -134,10 +159,16 @@ inline Pattern makeRandom (const Pattern& orig, int numPads, float density, std:
             if (cell (p, pad, st).on) { cell (p, pad, st).on = false; --n; }
         }
     }
+    // Velocity-Spur mit Akzenten auf den Zaehlzeiten, ab und zu ein Ratchet
+    for (int st = 0; st < kSteps; ++st)
+    {
+        p.lane[kVel][(size_t) st] = std::clamp ((int) (80.0f + 47.0f * beatWeight (st) * (0.75f + 0.25f * r.f())), 1, 127);
+        if (r.f() < 0.05f * density) p.lane[kRatchet][(size_t) st] = 2;
+    }
     // der erste Schlag bleibt
     bool any = false;
     for (int pad = 0; pad < kPads; ++pad) any = any || cell (p, pad, 0).on;
-    if (! any) { auto& c = cell (p, 0, 0); c.on = true; c.vel = 120; }
+    if (! any) cell (p, 0, 0).on = true;
     return p;
 }
 
@@ -224,21 +255,25 @@ inline void collect (const Config& c, double b0, double b1, double spb, int base
         {
             const int idx = stepIndex (k, c.len, c.order);
             const double t0 = (double) k * rb + ((k & 1) ? (double) sw * rb : 0.0);
+            // jede Spur laeuft mit ihrer eigenen Laenge
+            const auto& P = *c.pattern;
+            auto lv = [&] (int l) { return P.value (l, stepIndex (k, P.laneLen[(size_t) l], c.order)); };
+            const int vel = lv (kVel), gate = lv (kGate), chance = lv (kChance), ratchet = std::clamp (lv (kRatchet), 1, 4), cut = lv (kCut), pitch = lv (kPitch);
             for (int pad = 0; pad < kPads; ++pad)
             {
-                const auto& s = cell (*c.pattern, pad, idx);
-                if (! s.on || (s.chance < 100 && (int) (hash32 (k * kPads + pad, 23u) % 100u) >= s.chance)) continue;
-                const double sub = rb / s.ratchet;
-                for (int j = 0; j < s.ratchet; ++j)
+                const auto& s = cell (P, pad, idx);
+                if (! s.on || (chance < 100 && (int) (hash32 (k * kPads + pad, 23u) % 100u) >= chance)) continue;
+                const double sub = rb / ratchet;
+                for (int j = 0; j < ratchet; ++j)
                 {
                     const double t = t0 + j * sub;
                     if (t < b0 - eps || t >= b1 - eps) continue;
                     Hit h;
-                    h.pad = pad; h.step = idx; h.cut = s.cut; h.pitch = s.pitch;
-                    h.vel = (float) s.vel / 127.0f * (1.0f - 0.1f * (float) j);
-                    // GATE der Zelle (Achtel eines Steps), sonst globales GATE, sonst spielt die Slice aus
-                    if (s.gate > 0) h.life = std::min (s.gate / 8.0 * rb, s.ratchet > 1 ? sub : 1.0e9) * spb;
-                    else h.life = c.gate || s.ratchet > 1 ? sub * spb : -1.0;
+                    h.pad = pad; h.step = idx; h.cut = cut; h.pitch = pitch;
+                    h.vel = (float) vel / 127.0f * (1.0f - 0.1f * (float) j);
+                    // GATE (Achtel eines Steps), sonst globales GATE, sonst spielt die Slice aus
+                    if (gate > 0) h.life = std::min (gate / 8.0 * rb, ratchet > 1 ? sub : 1.0e9) * spb;
+                    else h.life = c.gate || ratchet > 1 ? sub * spb : -1.0;
                     push (h, t);
                 }
             }

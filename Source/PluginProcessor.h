@@ -164,6 +164,13 @@ public:
     void setCell (int pat, int pad, int step, const cq::Cell& c);
     void previewPad (int pad) { previewStopRequest.store (false); previewStepRequest.store (pad); }
     int usedPads() const;                       // Pads mit Slice
+    // Spuren (wie OXI ONE): Wert pro Step und eigene Laenge
+    int getLane (int pat, int lane, int step) const { return seqLanes[(size_t) pat][(size_t) (lane * cq::kSteps + step)].load(); }
+    int getLaneLen (int pat, int lane) const { return seqLanes[(size_t) pat][(size_t) (cq::kLanes * cq::kSteps + lane)].load(); }
+    void setLane (int pat, int lane, int step, int value);
+    void setLaneLen (int pat, int lane, int len);
+    void resetLane (int pat, int lane);
+    std::array<std::atomic<int>, cq::kLanes> shownLaneStep {};
     cq::Pattern getPattern (int pat) const;
     int currentPattern() const { return juce::jlimit (0, cq::kPatterns - 1, juce::roundToInt (pSeqPat->load())); }
     void pushPatternUndo();                     // vor jeder Aenderung von Hand
@@ -277,6 +284,7 @@ private:
 
     // Sequencer
     std::array<std::array<std::atomic<std::uint32_t>, cq::kCells>, cq::kPatterns> seqSteps {};
+    std::array<std::array<std::atomic<int>, cq::kLanes * cq::kSteps + cq::kLanes>, cq::kPatterns> seqLanes {};   // Werte, dann Laengen
     std::array<std::array<std::atomic<float>*, 2>, cq::kPatterns> pPat {};   // rate, len
     std::vector<std::array<cq::Pattern, cq::kPatterns>> patUndo;
     bool patFresh = true;                       // Patterns noch unberuehrt: folgen den Slices

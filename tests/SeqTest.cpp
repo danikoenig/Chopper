@@ -72,14 +72,26 @@ int main (int argc, char** argv)
 
         // Chance und Ratchet
         cq::Pattern q;
-        for (int st = 0; st < 16; ++st) { auto& x = cq::cell (q, 2, st); x.on = true; x.chance = 50; }
-        auto& r4 = cq::cell (q, 9, 3); r4.on = true; r4.ratchet = 4;
+        for (int st = 0; st < 16; ++st) { cq::cell (q, 2, st).on = true; q.lane[cq::kChance][(size_t) st] = 50; }
+        cq::cell (q, 9, 3).on = true; q.lane[cq::kChance][3] = 100; q.lane[cq::kRatchet][3] = 4;
         cq::Config cf; cf.pattern = &q; cf.rate = 4;
         std::vector<cq::Hit> v; v.reserve (4096);
         cq::collect (cf, 0.0, 64.0, 1000.0, 0, 64000, v);
         int p2 = 0, p9 = 0; for (auto& x : v) { p2 += x.pad == 2; p9 += x.pad == 9; }
         std::printf ("      CHANCE 50 %%: %d von 256, RATCHET 4: %d von 64\n", p2, p9);
-        check (p2 > 100 && p2 < 156 && p9 == 64, "CHANCE und RATCHET");
+        check (p2 > 160 && p2 < 205 && p9 == 64, "CHANCE und RATCHET pro Step (Step 4: beide Pads mit RATCHET 4)");
+        // eigene Laenge: Velocity-Spur 3 Steps lang gegen ein 16er-Pattern
+        {
+            cq::Pattern w;
+            for (int st = 0; st < 16; ++st) cq::cell (w, 0, st).on = true;
+            w.lane[cq::kVel] = { 127, 64, 32 }; w.lane[cq::kVel].fill (127); w.lane[cq::kVel][1] = 64; w.lane[cq::kVel][2] = 32; w.laneLen[cq::kVel] = 3;
+            cq::Config cw; cw.pattern = &w; cw.rate = 4;
+            std::vector<cq::Hit> hv; hv.reserve (256);
+            cq::collect (cw, 0.0, 8.0, 1000.0, 0, 8000, hv);
+            bool cyc = hv.size() == 32;
+            for (size_t i = 0; i < hv.size(); ++i) cyc &= std::abs (hv[i].vel - (i % 3 == 0 ? 1.0f : i % 3 == 1 ? 64.0f / 127.0f : 32.0f / 127.0f)) < 1e-4f;
+            check (cyc, "Spur mit eigener Laenge: Velocity laeuft ueber 3 Steps, das Pattern ueber 16");
+        }
 
         // jede Blockgroesse liefert dieselben Anschlaege
         auto p = cq::makeRandom (o, 16, 0.9f, 4242u);
@@ -176,25 +188,26 @@ int main (int argc, char** argv)
 
         // Spuren GATE, FILTER, PITCH im laufenden Pattern: Pad 1 auf Step 1
         {
-            auto rec1 = [&] (cq::Cell cc)
+            auto rec1 = [&] (int lane, int value)
             {
-                p.clearPattern (1); p.setCell (1, 0, 0, cc); setp (p, "seq_pat", 1.0f); setp (p, "p2_rate", 4.0f);
+                p.clearPattern (1); cq::Cell on; on.on = true; p.setCell (1, 0, 0, on);
+                if (lane >= 0) p.setLane (1, lane, 0, value);
+                setp (p, "seq_pat", 1.0f); setp (p, "p2_rate", 4.0f);
                 head.play = true; head.ppq = 0.0;
                 AudioBuffer<float> all (1, 24000);
                 for (int b = 0; b < 50; ++b) { m.clear(); p.processBlock (o, m); all.copyFrom (0, b * 480, o, 0, 0, 480); head.ppq += 480.0 / 24000.0; }
                 head.play = false; for (int b = 0; b < 20; ++b) p.processBlock (o, m);
                 return all;
             };
-            cq::Cell base; base.on = true; base.vel = 127;
-            auto full = rec1 (base);
-            auto gc = base; gc.gate = 4; auto half = rec1 (gc);   // ein halber Step = 3000 Samples
+            auto full = rec1 (-1, 0);
+            auto half = rec1 (cq::kGate, 4);   // ein halber Step = 3000 Samples
             std::printf ("      GATE: halb %.4f, voll %.4f\n", half.getMagnitude (0, 3400, 1500), full.getMagnitude (0, 3400, 1500));
             check (half.getMagnitude (0, 3400, 1500) < 1.0e-4f && full.getMagnitude (0, 3400, 1500) > 0.02f, "GATE der Zelle kuerzt den Schlag");
-            auto fc = base; fc.cut = 31; auto dark = rec1 (fc);
+            auto dark = rec1 (cq::kCut, 31);
             double hfF = 0, hfD = 0; for (int i = 1; i < 5000; ++i) { hfF += std::abs (full.getSample (0, i) - full.getSample (0, i - 1)); hfD += std::abs (dark.getSample (0, i) - dark.getSample (0, i - 1)); }
             std::printf ("      FILTER zu: Hoehen %.0f %% von offen\n", 100.0 * hfD / hfF);
             check (hfD < hfF * 0.4, "FILTER der Zelle macht den Schlag dunkel");
-            auto pc = base; pc.pitch = 12; auto up = rec1 (pc);
+            auto up = rec1 (cq::kPitch, 12);
             int lastF = 0, lastU = 0; for (int i = 0; i < 24000; ++i) { if (std::abs (full.getSample (0, i)) > 1e-3f) lastF = i; if (std::abs (up.getSample (0, i)) > 1e-3f) lastU = i; }
             std::printf ("      PITCH +12: Slice klingt %d statt %d Samples\n", lastU, lastF);
             check (std::abs (lastU * 2 - lastF) < 400, "PITCH der Zelle: eine Oktave hoeher, halb so lang");
@@ -258,11 +271,12 @@ int main (int argc, char** argv)
         p.clearRow (0, 3); check (! p.getCell (0, 3, 3).on && p.getCell (0, 4, 4).on, "Zeile leeren");
         p.randomRow (0, 3); p.undoPattern(); check (! p.getCell (0, 3, 3).on, "Zeile wuerfeln mit UNDO");
         p.randomPattern (3); setp (p, "p4_len", 11.0f); setp (p, "p4_rate", 6.0f);
-        { auto c2 = p.getCell (3, 5, 7); c2.on = true; c2.vel = 33; c2.chance = 40; c2.ratchet = 3; p.setCell (3, 5, 7, c2); }
+        p.setLane (3, cq::kRatchet, 7, 3); p.setLaneLen (3, cq::kVel, 5); p.setLane (3, cq::kPitch, 2, -7);
         MemoryBlock st; p.getStateInformation (st);
         ChopperProcessor q; q.setStateInformation (st.getData(), (int) st.getSize());
         bool eq = true; for (int i = 0; i < 4; ++i) eq &= q.getPattern (i) == p.getPattern (i);
-        check (eq && q.apvts.getRawParameterValue ("p4_len")->load() == 11.0f && q.getCell (3, 5, 7).ratchet == 3, "Zustand: alle Patterns");
+        check (eq && q.apvts.getRawParameterValue ("p4_len")->load() == 11.0f && q.getLane (3, cq::kRatchet, 7) == 3 && q.getLaneLen (3, cq::kVel) == 5
+               && q.getLane (3, cq::kPitch, 2) == -7, "Zustand: alle Patterns mit Spuren");
         auto keep = p.getPattern (3); p.loadFile (loop);
         check (p.getPattern (3) == keep, "Neuer Loop behaelt bearbeitete Patterns");
         p.initAll(); check (! p.getCell (0, 0, 0).on, "INIT leert die Patterns");
@@ -375,17 +389,16 @@ int main (int argc, char** argv)
             {
                 for (auto [pad, st, vel, ch, ra] : { std::tuple<int, int, int, int, int> { 0, 0, 127, 100, 1 }, { 0, 8, 120, 100, 1 }, { 4, 4, 110, 100, 1 }, { 4, 12, 115, 100, 1 },
                                                      { 9, 2, 60, 100, 1 }, { 9, 6, 70, 100, 1 }, { 9, 10, 64, 60, 1 }, { 9, 14, 90, 100, 2 }, { 13, 15, 100, 100, 4 } })
-                { cq::Cell c; c.on = true; c.vel = vel; c.chance = ch; c.ratchet = ra; p.setCell (1, pad, st, c); }
+                { cq::Cell c; c.on = true; p.setCell (1, pad, st, c); ignoreUnused (vel, ch, ra); }
                 setp (p, "c5_dly", 0.4f); setp (p, "c5_att", 12.0f); setp (p, "c5_dec", 0.35f); setp (p, "c5_pitch", -2.0f); setp (p, "c5_pan", -0.3f);
                 setp (p, "rm_all", 0.2f); setp (p, "theme", 0.0f);
                 p.uiSelectedPad = 9;
                 int k = 0;
-                for (int st = 0; st < 16; ++st)   // Pad 10: Velocity als Welle
-                {
-                    cq::Cell c; c.on = st % 2 == 0 || st == 7 || st == 13; c.vel = 40 + (int) (80.0 * (0.5 + 0.5 * std::sin (st * 0.6)));
-                    if (c.on) { c.gate = (k++ % 3 == 0) ? 0 : 6; p.setCell (1, 9, st, c); }
-                    else p.setCell (1, 9, st, cq::Cell());
-                }
+                p.originalPattern (1);
+                for (int st = 0; st < 16; ++st)   // Velocity als Welle, Spur 12 Steps lang
+                    p.setLane (1, cq::kVel, st, 40 + (int) (80.0 * (0.5 + 0.5 * std::sin (st * 0.6))));
+                p.setLaneLen (1, cq::kVel, 12);
+                ignoreUnused (k);
             }
             std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
             if (t == 1) if (auto* ce = dynamic_cast<ChopperEditor*> (ed.get())) ce->showGridMode (1);

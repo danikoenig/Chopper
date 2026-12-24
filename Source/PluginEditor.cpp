@@ -913,31 +913,17 @@ void StepGrid::paint (Graphics& g)
             }
             if (c.on)
             {
-                float f = (float) c.vel / 127.0f;
-                if (mode == kChance) f = (float) c.chance / 100.0f;
-                if (mode == kRatchet) f = 1.0f;
+                // Hoehe = Velocity dieses Steps (wenn die Spur so lang ist wie das Pattern)
+                float f = p.laneLen[cq::kVel] == len ? (float) p.value (cq::kVel, st) / 127.0f : 1.0f;
+                const int rat = p.laneLen[cq::kRatchet] == len ? p.value (cq::kRatchet, st) : 1;
                 const auto fr = r.withTrimmedTop (r.getHeight() * (1.0f - jmax (0.18f, f)));
                 g.setColour (col.withAlpha (beyond ? 0.25f : (st == now ? 1.0f : 0.85f)));
                 g.fillRoundedRectangle (fr, 3.0f);
-                if (c.ratchet > 1)
+                if (rat > 1)
                 {
                     g.setColour (T.inset);
-                    for (int k = 1; k < c.ratchet; ++k)
-                        g.fillRect (r.getX() + r.getWidth() * (float) k / (float) c.ratchet - 1.0f, fr.getY(), 2.0f, fr.getHeight());
-                }
-                if (c.chance < 100)
-                {
-                    if (mode == kChance)
-                    {
-                        g.setColour (T.text);
-                        g.setFont (ed.lnf.F (9.0f));
-                        g.drawText (String (c.chance) + "%", r.reduced (4.0f, 0.0f), Justification::centredLeft, false);
-                    }
-                    else   // Punkt oben rechts: spielt nicht immer
-                    {
-                        g.setColour (T.text.withAlpha (0.8f));
-                        g.fillEllipse (r.getRight() - 6.0f, r.getY() + 2.0f, 4.0f, 4.0f);
-                    }
+                    for (int k = 1; k < rat; ++k)
+                        g.fillRect (r.getX() + r.getWidth() * (float) k / (float) rat - 1.0f, fr.getY(), 2.0f, fr.getHeight());
                 }
             }
             if (beyond)
@@ -950,35 +936,42 @@ void StepGrid::paint (Graphics& g)
 }
 
 
-float StepGrid::laneValue (const cq::Cell& c) const
+static int laneOf (int mode) { return jlimit (0, cq::kLanes - 1, mode - 1); }
+
+float StepGrid::laneValue (int v) const
 {
-    switch (mode)
+    switch (laneOf (mode))
     {
-        case kVelocity: return (float) c.vel / 127.0f;
-        case kGate:     return (float) (c.gate == 0 ? 16 : c.gate) / 16.0f;
-        case kChance:   return (float) c.chance / 100.0f;
-        case kFilter:   return 1.0f - (float) c.cut / 31.0f;
-        case kPitch:    return (float) (c.pitch + 24) / 48.0f;
-        default:        return (float) c.ratchet / 4.0f;
+        case cq::kVel:     return (float) v / 127.0f;
+        case cq::kGate:    return (float) (v == 0 ? 16 : v) / 16.0f;
+        case cq::kChance:  return (float) v / 100.0f;
+        case cq::kRatchet: return (float) v / 4.0f;
+        case cq::kCut:     return 1.0f - (float) v / 31.0f;
+        default:           return (float) (v + 24) / 48.0f;
     }
 }
 
-String StepGrid::laneText (const cq::Cell& c) const
+String StepGrid::laneText (int v) const
 {
-    switch (mode)
+    switch (laneOf (mode))
     {
-        case kVelocity: return String (c.vel);
-        case kGate:     return c.gate == 0 ? String ("FULL") : String (roundToInt (c.gate * 12.5f)) + "%";
-        case kChance:   return String (c.chance) + "%";
-        case kFilter:
+        case cq::kVel:     return String (v);
+        case cq::kGate:    return v == 0 ? String ("FULL") : String (roundToInt (v * 12.5f)) + "%";
+        case cq::kChance:  return String (v) + "%";
+        case cq::kRatchet: return "x" + String (v);
+        case cq::kCut:
         {
-            if (c.cut == 0) return "OPEN";
-            const double hz = 20000.0 * std::pow (0.01, c.cut / 31.0);
+            if (v == 0) return "OPEN";
+            const double hz = 20000.0 * std::pow (0.01, v / 31.0);
             return hz >= 1000.0 ? String (hz / 1000.0, 1) + "k" : String (roundToInt (hz));
         }
-        case kPitch:    return c.pitch == 0 ? String ("0") : (c.pitch > 0 ? "+" : "") + String (c.pitch);
-        default:        return "x" + String (c.ratchet);
+        default:           return v == 0 ? String ("0") : (v > 0 ? "+" : "") + String (v);
     }
+}
+
+Rectangle<float> StepGrid::lenButton (bool plus) const
+{
+    return { plus ? (float) labelW - 40.0f : 12.0f, 96.0f, 28.0f, 24.0f };
 }
 
 void StepGrid::paintLane (Graphics& g)
@@ -986,50 +979,52 @@ void StepGrid::paintLane (Graphics& g)
     const auto& T = ed.T();
     const int pat = ed.proc.currentPattern();
     const auto p = ed.proc.getPattern (pat);
+    const int lane = laneOf (mode);
     const int len = roundToInt (ed.proc.apvts.getRawParameterValue (patId (pat, "len"))->load());
-    const int now = ed.proc.shownStep.load();
-    const int sel = ed.selectedPad();
-    const Colour col = padColour (T, sel);
-    auto d = ed.proc.getData();
+    const int llen = p.laneLen[(size_t) lane];
+    const int now = ed.proc.shownLaneStep[(size_t) lane].load();
+    static const char* const names[] = { "VELOCITY", "GATE", "CHANCE", "RATCHET", "FILTER", "PITCH" };
 
-    // links die Pads: Klick waehlt die Spur
-    for (int pad = 0; pad < 16; ++pad)
+    // links: Name der Spur und ihre Laenge
     {
-        const float y = (float) pad * rowH();
-        const Colour pc = padColour (T, pad);
-        const bool has = d != nullptr && d->sliceFor (pad) >= 0;
-        if (pad == sel)
+        g.setColour (T.text);
+        g.setFont (ed.lnf.F (13.0f));
+        g.drawText (names[lane], Rectangle<float> (12.0f, 10.0f, (float) labelW - 16.0f, 18.0f), Justification::centredLeft, false);
+        g.setColour (T.textDim);
+        g.setFont (ed.lnf.F (9.5f));
+        g.drawText ("ALL PADS, PER STEP", Rectangle<float> (12.0f, 30.0f, (float) labelW - 16.0f, 14.0f), Justification::centredLeft, false);
+        g.drawText ("LANE LENGTH", Rectangle<float> (12.0f, 76.0f, (float) labelW - 16.0f, 14.0f), Justification::centredLeft, false);
+        for (bool plus : { false, true })
         {
-            g.setColour (pc.withAlpha (0.16f));
-            g.fillRoundedRectangle (0.0f, y + 1.0f, (float) labelW - 4.0f, rowH() - 2.0f, 3.0f);
+            const auto r = lenButton (plus);
+            g.setColour (T.btn);
+            g.fillRoundedRectangle (r, 3.0f);
+            g.setColour (T.cardBorder);
+            g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+            g.setColour (T.text);
+            g.setFont (ed.lnf.F (13.0f));
+            g.drawText (plus ? "+" : "-", r, Justification::centred, false);
         }
-        g.setColour (pc.withAlpha (has ? 1.0f : 0.35f));
-        g.fillRoundedRectangle (2.0f, y + 4.0f, 4.0f, rowH() - 8.0f, 2.0f);
-        g.setFont (ed.lnf.F (11.0f));
-        g.setColour (pad == sel ? T.text : T.textDim);
-        g.drawText (String (pad + 1), Rectangle<float> (12.0f, y, 22.0f, rowH()), Justification::centredLeft, false);
-        int n = 0; for (int st = 0; st < 16; ++st) n += cq::cell (p, pad, st).on;
-        if (has)
+        g.setColour (llen != len ? T.acc : T.text);
+        g.setFont (ed.lnf.F (16.0f));
+        g.drawText (String (llen), Rectangle<float> (40.0f, 96.0f, (float) labelW - 80.0f, 24.0f), Justification::centred, false);
+        if (llen != len)
         {
-            g.setColour (pc.withAlpha (pad == sel ? 1.0f : 0.75f));
-            g.drawText ("S" + String (d->sliceFor (pad) + 1), Rectangle<float> (36.0f, y, 50.0f, rowH()), Justification::centredLeft, false);
-        }
-        if (n > 0)   // wie viele Schlaege die Spur hat
-        {
-            g.setColour (T.textDim.withAlpha (0.7f));
+            g.setColour (T.textDim);
             g.setFont (ed.lnf.F (9.5f));
-            g.drawText (String (n), Rectangle<float> ((float) labelW - 34.0f, y, 26.0f, rowH()), Justification::centredRight, false);
+            g.drawText ("PATTERN: " + String (len) + " STEPS", Rectangle<float> (12.0f, 124.0f, (float) labelW - 16.0f, 14.0f), Justification::centredLeft, false);
         }
+        g.setColour (T.textDim.withAlpha (0.8f));
+        g.setFont (ed.lnf.F (9.5f));
+        g.drawFittedText ("Draw with the mouse.\nRight-click a column:\nthe lane ends there.", Rectangle<int> (12, getHeight() - 60, labelW - 16, 54), Justification::bottomLeft, 3);
     }
 
     const auto top = cellRect (0, 0).withY (4.0f).withHeight ((float) getHeight() - 8.0f);
-    const float x0 = top.getX(), x1 = cellRect (0, 15).getRight();
-
     for (int st = 0; st < 16; ++st)
     {
         auto c0 = cellRect (0, st);
-        auto r = Rectangle<float> (c0.getX(), top.getY(), c0.getWidth(), top.getHeight());
-        const auto& c = cq::cell (p, sel, st);
+        const auto r = Rectangle<float> (c0.getX(), top.getY(), c0.getWidth(), top.getHeight());
+        const bool beyond = st >= llen;
         g.setColour (T.inset);
         g.fillRoundedRectangle (r, 3.0f);
         if (st == now)
@@ -1039,74 +1034,77 @@ void StepGrid::paintLane (Graphics& g)
             g.setColour (T.blue.withAlpha (0.7f));
             g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
         }
-        // Hilfslinien bei 25, 50, 75 % (bei PITCH die Mitte etwas deutlicher)
         for (float q : { 0.25f, 0.5f, 0.75f })
         {
-            g.setColour (T.textDim.withAlpha (mode == kPitch && q == 0.5f ? 0.35f : 0.12f));
+            g.setColour (T.textDim.withAlpha (lane == cq::kPitch && q == 0.5f ? 0.35f : 0.12f));
             g.drawHorizontalLine ((int) (r.getBottom() - q * r.getHeight()), r.getX(), r.getRight());
         }
-        auto stepNo = [&, r] (bool onBar)
+        // Farbe: das Pad, das auf diesem Step spielt (wenn Spur und Pattern gleich lang sind)
+        Colour col = T.acc;
+        bool hit = true;
+        if (llen == len)
         {
-            g.setFont (ed.lnf.F (10.0f));
-            g.setColour (st == now ? T.blue.brighter (0.4f) : (onBar ? T.inset.withAlpha (0.8f) : T.textDim.withAlpha (0.5f)));
-            g.drawText (String (st + 1), r.withTop (r.getBottom() - 16.0f), Justification::centred, false);
-        };
-        if (! c.on) { stepNo (false); continue; }
-        const float v = jmax (0.03f, laneValue (c));
-        auto bar = r.withTrimmedTop (r.getHeight() * (1.0f - v));
-        if (mode == kPitch)   // von der Mitte aus: hoeher nach oben, tiefer nach unten
+            hit = false;
+            for (int pad = 0; pad < 16; ++pad) if (cq::cell (p, pad, st).on) { col = padColour (T, pad); hit = true; break; }
+        }
+        const int v = p.value (lane, st);
+        const float fv = jmax (0.03f, laneValue (v));
+        auto bar = r.withTrimmedTop (r.getHeight() * (1.0f - fv));
+        if (lane == cq::kPitch)
         {
-            const float mid = r.getCentreY(), y = r.getBottom() - r.getHeight() * v;
+            const float mid = r.getCentreY(), y = r.getBottom() - r.getHeight() * fv;
             bar = Rectangle<float> (r.getX(), jmin (mid, y), r.getWidth(), jmax (3.0f, std::abs (y - mid)));
         }
-        g.setColour (col.withAlpha (st >= len ? 0.25f : 0.85f));
+        const float alpha = beyond ? 0.18f : (hit ? 0.85f : 0.4f);
+        g.setColour (col.withAlpha (alpha));
         g.fillRoundedRectangle (bar, 3.0f);
-        g.setColour (col);
-        g.fillRoundedRectangle (mode == kPitch && c.pitch < 0 ? bar.withTop (bar.getBottom() - 3.0f) : bar.withHeight (3.0f), 1.5f);
-        stepNo (bar.getBottom() >= r.getBottom() - 1.0f && bar.getY() < r.getBottom() - 16.0f);
-        if (mode == kRatchet && c.ratchet > 1)
+        g.setColour (col.withAlpha (beyond ? 0.3f : 1.0f));
+        g.fillRoundedRectangle (lane == cq::kPitch && v < 0 ? bar.withTop (bar.getBottom() - 3.0f) : bar.withHeight (3.0f), 1.5f);
+        if (lane == cq::kRatchet && v > 1)
         {
             g.setColour (T.inset);
-            for (int k = 1; k < c.ratchet; ++k)
-                g.fillRect (r.getX() + r.getWidth() * (float) k / (float) c.ratchet - 1.0f, bar.getY(), 2.0f, bar.getHeight());
+            for (int k = 1; k < v; ++k)
+                g.fillRect (r.getX() + r.getWidth() * (float) k / (float) v - 1.0f, bar.getY(), 2.0f, bar.getHeight());
         }
         g.setFont (ed.lnf.F (10.5f));
-        g.setColour (T.text);
+        g.setColour (T.text.withAlpha (beyond ? 0.35f : 1.0f));
         float ty = jmax (r.getY() + 2.0f, bar.getY() - 16.0f);
-        if (mode == kPitch && c.pitch < 0) ty = jmin (r.getBottom() - 30.0f, bar.getBottom() + 2.0f);
-        g.drawText (laneText (c), Rectangle<float> (r.getX(), ty, r.getWidth(), 14.0f), Justification::centred, false);
+        if (lane == cq::kPitch && v < 0) ty = jmin (r.getBottom() - 30.0f, bar.getBottom() + 2.0f);
+        g.drawText (laneText (v), Rectangle<float> (r.getX(), ty, r.getWidth(), 14.0f), Justification::centred, false);
+        g.setFont (ed.lnf.F (10.0f));
+        g.setColour (st == now ? T.blue.brighter (0.4f) : T.inset.withAlpha (0.85f));
+        g.drawText (String (st + 1), r.withTop (r.getBottom() - 16.0f), Justification::centred, false);
+        if (beyond)
+        {
+            g.setColour (T.bgBottom.withAlpha (0.5f));
+            g.fillRoundedRectangle (r, 3.0f);
+        }
+        if (st == llen - 1 && llen < 16)   // Ende der Spur
+        {
+            g.setColour (T.acc);
+            g.fillRect (r.getRight() + 1.0f, r.getY(), 2.0f, r.getHeight());
+        }
     }
 }
 
-void StepGrid::laneSet (int st, float y, bool add)
+void StepGrid::laneSet (int st, float y, bool)
 {
     auto& proc = ed.proc;
-    const int pat = proc.currentPattern(), pad = ed.selectedPad();
-    auto c = proc.getCell (pat, pad, st);
+    const int pat = proc.currentPattern(), lane = laneOf (mode);
     const float v = valueAtY (y);
-    if (mode == kVelocity)
+    int x = 0;
+    switch (lane)
     {
-        if (v < 0.04f) { if (c.on) { c.on = false; proc.setCell (pat, pad, st, c); } return; }   // ganz unten: Schlag weg
-        if (! c.on)
-        {
-            if (! add) return;
-            c = cq::Cell();
-            c.on = true;
-        }
-        c.vel = jlimit (1, 127, roundToInt (v * 127.0f));
+        case cq::kVel:     x = jlimit (1, 127, roundToInt (v * 127.0f)); break;
+        case cq::kGate:    { const int lvl = jlimit (1, 16, (int) std::ceil (v * 16.0f)); x = lvl == 16 ? 0 : lvl; break; }
+        case cq::kChance:  x = jlimit (0, 100, roundToInt (v * 100.0f)); break;
+        case cq::kRatchet: x = jlimit (1, 4, (int) std::ceil (v * 4.0f)); break;
+        case cq::kCut:     x = jlimit (0, 31, roundToInt ((1.0f - v) * 31.0f)); break;
+        default:           x = jlimit (-24, 24, roundToInt (v * 48.0f) - 24); break;
     }
-    else
-    {
-        if (! c.on) return;   // Gate, Chance, Ratchet nur fuer bestehende Schlaege
-        if (mode == kGate)        { const int lvl = jlimit (1, 16, (int) std::ceil (v * 16.0f)); c.gate = lvl == 16 ? 0 : lvl; }
-        else if (mode == kChance) c.chance = jlimit (0, 100, roundToInt (v * 100.0f));
-        else if (mode == kFilter) c.cut = jlimit (0, 31, roundToInt ((1.0f - v) * 31.0f));
-        else if (mode == kPitch)  c.pitch = jlimit (-24, 24, roundToInt (v * 48.0f) - 24);
-        else                      c.ratchet = jlimit (1, 4, (int) std::ceil (v * 4.0f));
-    }
-    proc.setCell (pat, pad, st, c);
-    static const char* const names[] = { "", "VELOCITY ", "GATE ", "CHANCE ", "RATCHET ", "FILTER ", "PITCH " };
-    ed.readout (String (names[mode]) + "STEP " + String (st + 1), laneText (c));
+    proc.setLane (pat, lane, st, x);
+    static const char* const names[] = { "VELOCITY ", "GATE ", "CHANCE ", "RATCHET ", "FILTER ", "PITCH " };
+    ed.readout (String (names[lane]) + "STEP " + String (st + 1), laneText (x));
 }
 
 void StepGrid::mouseMove (const MouseEvent& e)
@@ -1121,6 +1119,18 @@ void StepGrid::mouseDown (const MouseEvent& e)
     const int pat = proc.currentPattern();
     const int pad = rowAt (e.position.y);
     editing = painting = false;
+    if (mode != kSteps && e.position.x < (float) labelW)
+    {
+        // Laenge der Spur
+        for (bool plus : { false, true })
+            if (lenButton (plus).contains (e.position))
+            {
+                proc.pushPatternUndo();
+                const int l = laneOf (mode);
+                proc.setLaneLen (pat, l, proc.getLaneLen (pat, l) + (plus ? 1 : -1));
+            }
+        return;
+    }
     if (e.position.x < (float) labelW)
     {
         // Zeilenname: anhoeren und waehlen. Wuerfel: neue Zeile. Rechtsklick: Menue
@@ -1149,9 +1159,13 @@ void StepGrid::mouseDown (const MouseEvent& e)
     proc.pushPatternUndo();
     if (mode != kSteps)
     {
+        if (e.mods.isPopupMenu())   // Rechtsklick: die Spur endet hier
+        {
+            proc.setLaneLen (pat, laneOf (mode), st + 1);
+            return;
+        }
         // Spalten-Editor: Klick setzt den Wert, Ziehen malt eine Linie ueber die Steps
         editing = true;
-        laneAdding = ! proc.getCell (pat, ed.selectedPad(), st).on;
         laneSet (st, e.position.y, true);
         lastLaneStep = st; lastLaneY = e.position.y;
         return;
@@ -1327,28 +1341,9 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     {
         const int pat = proc.currentPattern();
         if (grid.mode == StepGrid::kSteps) { proc.clearPattern (pat); return; }
-        // in einer Spur: nur diesen Wert auf die Grundeinstellung, die Schlaege bleiben. Mit Shift fuer alle Pads
+        // in einer Spur: Werte und Laenge auf die Grundeinstellung, die Schlaege bleiben
         proc.pushPatternUndo();
-        const bool all = ModifierKeys::currentModifiers.isShiftDown();
-        for (int pad = 0; pad < 16; ++pad)
-        {
-            if (! all && pad != selectedPad()) continue;
-            for (int st = 0; st < 16; ++st)
-            {
-                auto c = proc.getCell (pat, pad, st);
-                const cq::Cell def;
-                switch (grid.mode)
-                {
-                    case StepGrid::kVelocity: c.vel = def.vel; break;
-                    case StepGrid::kGate:     c.gate = def.gate; break;
-                    case StepGrid::kChance:   c.chance = def.chance; break;
-                    case StepGrid::kRatchet:  c.ratchet = def.ratchet; break;
-                    case StepGrid::kFilter:   c.cut = def.cut; break;
-                    default:                  c.pitch = def.pitch; break;
-                }
-                proc.setCell (pat, pad, st, c);
-            }
-        }
+        proc.resetLane (pat, grid.mode - 1);
     };
     patUndoBtn.onClick = [this] { proc.undoPattern(); };
     auto sideKnob = [this] (std::unique_ptr<ParamKnob>& k, const char* id, const char* label)
@@ -1549,7 +1544,7 @@ void ChopperEditor::setGridMode (int m)
     grid.mode = m;
     static const char* const resetNames[] = { "CLEAR", "RESET VEL", "RESET GATE", "RESET CHANCE", "RESET RATCHET", "RESET FILTER", "RESET PITCH" };
     clearBtn.setButtonText (resetNames[jlimit (0, 6, m)]);
-    clearBtn.setTooltip (m == 0 ? "Clears the whole pattern" : "Back to the default for the selected pad (Shift: all pads). The hits stay");
+    clearBtn.setTooltip (m == 0 ? "Clears the whole pattern" : "This lane back to its default values and 16 steps. The hits stay");
     for (int i = 0; i < modeBtns.size(); ++i) { modeBtns[i]->getProperties().set ("on", i == m); modeBtns[i]->repaint(); }
     grid.repaint();
 }
