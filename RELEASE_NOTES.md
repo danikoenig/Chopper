@@ -1,6 +1,9 @@
 Free loop chopper with step sequencer for macOS (Apple Silicon), VST3, Audio Unit, CLAP and Standalone. By Dani Koenig.
 CHOP and Grinder in one: drop in a loop, 16 steps play its slices in a new order, a kick gives you the pulse.
 
+### v2.0.2
+- Fix: with **GATE** on, clicking a pad plays its slice only while you hold the mouse. GATE is still off by default
+
 ### v2.0.1
 - **MONO** means one hit per step in the grid too: a new hit in a column replaces the old one, RANDOM and the dice make one hit per step. Extra hits from POLY stay stored but grey and silent while MONO is on, back in POLY they play again
 - DRAG MIDI in MONO exports only the hits you hear

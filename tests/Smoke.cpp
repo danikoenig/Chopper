@@ -476,6 +476,22 @@ int main()
             const float g1 = run (true), g0 = run (false);
             std::printf ("      GATE an %.5f, aus %.4f\n", g1, g0);
             check (g1 < 0.001f && g0 > 0.001f, "1.5: GATE stoppt die Slice bei Note-Off");
+            // Klick auf ein Pad: halten klingt weiter, loslassen stoppt (nur mit GATE)
+            auto click = [&] (bool gate, bool release)
+            {
+                setP ("gate", gate ? 1.0f : 0.0f);
+                juce::AudioBuffer<float> pb (2, 512);
+                juce::MidiBuffer none;
+                for (int k = 0; k < 400; ++k) { pb.clear(); mq.processBlock (pb, none); }   // Vorheriges ausklingen lassen
+                mq.triggerPad (0, 1.0f);
+                pb.clear(); none.clear(); mq.processBlock (pb, none);
+                if (release) mq.releasePad (0);
+                for (int k = 0; k < 7; ++k) { pb.clear(); none.clear(); mq.processBlock (pb, none); }
+                return pb.getMagnitude (0, 512);
+            };
+            const float held = click (true, false), rel = click (true, true), noGate = click (false, true);
+            std::printf ("      Pad-Klick: gehalten %.4f, losgelassen %.5f, ohne GATE %.4f\n", held, rel, noGate);
+            check (held > 0.001f && rel < 0.001f && noGate > 0.001f, "GATE stoppt die Slice beim Loslassen des Pads");
             setP ("gate", 1.0f);
         }
         // 17 gesperrte Marker: 16 aktiv (inkl. Anfang), Rest grau

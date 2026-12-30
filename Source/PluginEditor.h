@@ -142,6 +142,7 @@ class PadGrid : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     explicit PadGrid (ChopperEditor& e) : ed (e) {}
+    ~PadGrid() override { release(); }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -155,8 +156,9 @@ public:
     std::array<float, 16> glow {};
     std::array<int, 16> lastHits {};
 private:
+    void release();
     ChopperEditor& ed;
-    int pressPad = -1, hoverPad = -1;
+    int pressPad = -1, hoverPad = -1, heldPad = -1;   // heldPad: Note-Off steht aus
     bool dragged = false;
 };
 

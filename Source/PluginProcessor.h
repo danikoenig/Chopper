@@ -148,6 +148,7 @@ public:
 
     // Spielen aus der Oberflaeche
     void triggerPad (int pad, float velocity = 1.0f);
+    void releasePad (int pad);                                    // Maus losgelassen: Note-Off (GATE)
     void previewSlice (int slice);
     void stopPreview();                                           // Vorhoeren beim Loslassen beenden
 

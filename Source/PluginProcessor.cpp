@@ -1135,6 +1135,12 @@ void ChopperProcessor::triggerPad (int pad, float velocity)
     uiMidi.addEvent (MidiMessage::noteOn (1, firstNote + pad, velocity), 0);
 }
 
+void ChopperProcessor::releasePad (int pad)
+{
+    SpinLock::ScopedLockType sl (uiMidiLock);
+    uiMidi.addEvent (MidiMessage::noteOff (1, firstNote + pad), 0);
+}
+
 void ChopperProcessor::previewSlice (int slice) { previewStopRequest.store (false); previewRequest.store (slice); }
 void ChopperProcessor::stopPreview() { previewStopRequest.store (true); }
 

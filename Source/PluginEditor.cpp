@@ -803,7 +803,16 @@ void PadGrid::mouseDown (const MouseEvent& e)
     dragged = false;
     if (pressPad < 0) return;
     ed.selectPad (pressPad);
+    release();
     ed.proc.triggerPad (pressPad, 0.9f);
+    heldPad = pressPad;
+}
+
+void PadGrid::release()
+{
+    if (heldPad < 0) return;
+    ed.proc.releasePad (heldPad);
+    heldPad = -1;
 }
 
 void PadGrid::mouseDrag (const MouseEvent& e)
@@ -811,13 +820,14 @@ void PadGrid::mouseDrag (const MouseEvent& e)
     // ganz aus dem Pad hinaus ziehen: Slice als WAV in die DAW
     if (pressPad < 0 || dragged || e.getDistanceFromDragStart() < 8 || padRect (pressPad).contains (e.position)) return;
     dragged = true;
+    release();   // beim Ziehen in die DAW kommt oft kein mouseUp
     auto d = ed.proc.getData();
     if (d == nullptr || d->sliceFor (pressPad) < 0) return;
     auto f = ed.proc.exportSlice (d->sliceFor (pressPad));
     if (f.existsAsFile()) DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
 }
 
-void PadGrid::mouseUp (const MouseEvent&) { pressPad = -1; }
+void PadGrid::mouseUp (const MouseEvent&) { release(); pressPad = -1; }
 
 void PadGrid::itemDropped (const SourceDetails& sd)
 {
