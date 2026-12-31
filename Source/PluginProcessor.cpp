@@ -1132,13 +1132,13 @@ void ChopperProcessor::timerCallback()
 void ChopperProcessor::triggerPad (int pad, float velocity)
 {
     SpinLock::ScopedLockType sl (uiMidiLock);
-    uiMidi.addEvent (MidiMessage::noteOn (1, firstNote + pad, velocity), 0);
+    uiMidi.addEvent (MidiMessage::noteOn (1, keyRange.note() + pad, velocity), 0);
 }
 
 void ChopperProcessor::releasePad (int pad)
 {
     SpinLock::ScopedLockType sl (uiMidiLock);
-    uiMidi.addEvent (MidiMessage::noteOff (1, firstNote + pad), 0);
+    uiMidi.addEvent (MidiMessage::noteOff (1, keyRange.note() + pad), 0);
 }
 
 void ChopperProcessor::previewSlice (int slice) { previewStopRequest.store (false); previewRequest.store (slice); }
@@ -1361,6 +1361,7 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     }
 
     {
+        keyRange.process (midi);   // vor den Mausklicks auf Pads
         SpinLock::ScopedTryLockType sl (uiMidiLock);
         if (sl.isLocked() && ! uiMidi.isEmpty())
         {
@@ -1452,7 +1453,7 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
         for (const auto meta : midi)
         {
             const auto m = meta.getMessage();
-            const int pn = m.getNoteNumber() - patFirstNote;
+            const int pn = m.getNoteNumber() - patFirstNote();
             if (! m.isNoteOnOrOff() || ! isPositiveAndBelow (pn, cq::kPatterns)) continue;
             runTo (jlimit (0, n, meta.samplePosition));
             if (keys)
@@ -1526,16 +1527,16 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             continue;
         }
         if (! m.isNoteOn()) continue;
-        if (m.getNoteNumber() == kickNote)
+        if (m.getNoteNumber() == kickNote())
         {
             renderTo (jlimit (0, n, meta.samplePosition));
             kick.trigger (m.getFloatVelocity());
             kickHits.fetch_add (1);
             continue;
         }
-        if (m.getNoteNumber() >= snapFirstNote)   // Snapshot per MIDI-Note
+        if (m.getNoteNumber() >= snapFirstNote())   // Snapshot per MIDI-Note
         {
-            const int si = m.getNoteNumber() - snapFirstNote;
+            const int si = m.getNoteNumber() - snapFirstNote();
             if (snapsAudio != nullptr && si < (int) snapsAudio->size())
             {
                 renderTo (jlimit (0, n, meta.samplePosition));
@@ -1543,7 +1544,7 @@ void ChopperProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             }
             continue;
         }
-        const int pad = m.getNoteNumber() - firstNote;
+        const int pad = m.getNoteNumber() - keyRange.note();
         if (! isPositiveAndBelow (pad, numPads)) continue;
         renderTo (jlimit (0, n, meta.samplePosition));
         if (ready)
@@ -1829,7 +1830,7 @@ File ChopperProcessor::exportSequenceMidi()
     MidiMessageSequence seq;
     for (size_t i = 0; i < h.size(); ++i)
     {
-        const int note = h[i].kick ? kickNote : firstNote + h[i].pad;
+        const int note = h[i].kick ? kickNote() : keyRange.note() + h[i].pad;
         const double stepTicks = cq::kRateBeats[jlimit (0, cq::kRates - 1, cfg.rate)] * ppq;
         double end = jmin ((double) total, h[i].offset + (h[i].life > 0.0 ? h[i].life : stepTicks));
         for (size_t j = i + 1; j < h.size(); ++j)   // dieselbe Note nicht ueberlappen lassen
@@ -1947,6 +1948,7 @@ void ChopperProcessor::getStateInformation (MemoryBlock& destData)
     }
     ValueTree ui ("UI");
     ui.setProperty ("bank", uiBank, nullptr);
+    ui.setProperty ("keyBase", keyRange.note(), nullptr);
     ui.setProperty ("dlPreset", uiDelayPreset, nullptr);
     ui.setProperty ("rmPreset", uiRoomPreset, nullptr);
     ui.setProperty ("pad", uiSelectedPad, nullptr);
@@ -1980,6 +1982,7 @@ void ChopperProcessor::setStateInformation (const void* bytes, int size)
         apvts.replaceState (state);
     }
 
+    keyRange.set (ui.getProperty ("keyBase", KeyRange::standard));
     if (ui.isValid())
     {
         uiBank = ui.getProperty ("bank", 0);

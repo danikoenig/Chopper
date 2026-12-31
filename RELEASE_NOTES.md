@@ -1,6 +1,11 @@
 Free loop chopper with step sequencer for macOS (Apple Silicon), VST3, Audio Unit, CLAP and Standalone. By Dani Koenig.
 CHOP and Grinder in one: drop in a loop, 16 steps play its slices in a new order, a kick gives you the pulse.
 
+### v2.1.0
+- **KEYBOARD RANGE** in the menu (three lines, top right): puts pad 1 on C0, C1, C2, C3 or C4, so small keyboards reach the pads without octave buttons. The notes for the patterns and DRAG MIDI move along
+- **Learn**: press the lowest key of your keyboard and it lands there
+- **Start new instances on** remembers your choice for KEEPER, CHOP, CHOPPER and Repetitor. C1 stays the standard, older projects play as before
+
 ### v2.0.2
 - Fix: with **GATE** on, clicking a pad plays its slice only while you hold the mouse. GATE is still off by default
 

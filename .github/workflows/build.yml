@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest   # Apple Silicon Runner
+    runs-on: macos-15   # Apple Silicon Runner (macos-latest bekam mehrmals keinen freien Runner)
     env:
       # true, sobald die Developer-ID-Secrets im Repo hinterlegt sind
       HAVE_CERT: ${{ secrets.MACOS_CERTS_P12_BASE64 != '' }}

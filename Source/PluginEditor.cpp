@@ -790,7 +790,7 @@ void PadGrid::paint (Graphics& g)
         g.setFont (ed.lnf.F (10.0f));
         g.setColour (T.textDim);
         g.drawText (String (i + 1), r.reduced (10.0f, 5.0f), Justification::topLeft, false);
-        g.drawText (MidiMessage::getMidiNoteName (firstNote + i, true, true, 3), r.reduced (8.0f, 5.0f), Justification::topRight, false);
+        g.drawText (MidiMessage::getMidiNoteName (ed.proc.keyRange.note() + i, true, true, 3), r.reduced (8.0f, 5.0f), Justification::topRight, false);
         g.setFont (ed.lnf.F (17.0f));
         g.setColour (has ? col : T.textDim.withAlpha (0.4f));
         g.drawText (has ? "S" + String (slice + 1) : String ("-"), r.withTrimmedTop (8.0f), Justification::centred, false);
@@ -1349,7 +1349,6 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     {
         auto* b = patBtns.add (new PatButton());
         b->setButtonText (String::charToString ((juce_wchar) ('A' + i)));
-        b->setTooltip ("Pattern " + b->getButtonText() + " (MIDI note " + MidiMessage::getMidiNoteName (ChopperProcessor::patFirstNote + i, true, true, 3) + "). Right-click: copy, clear");
         b->onClick = [this, i] { setPattern (i); };
         b->onMenu = [this, i] { showPatternMenu (i); };
         content.addAndMakeVisible (b);
@@ -1381,7 +1380,6 @@ ChopperEditor::ChopperEditor (ChopperProcessor& p)
     xBarsPop.bind (P ("x_bars"), { "1 BAR", "2 BARS", "4 BARS", "8 BARS" }, &lnf);
     for (int i = 1; i <= cq::kSteps; ++i) lenBox.addItem (String (i), i);
     dragSeq.setTooltip ("Drag the pattern, through delay, room and out, as WAV");
-    dragSeqMidi.setTooltip ("Drag the pattern as MIDI: pad 1 on C1");
     content.addAndMakeVisible (*voicesSeg);
     for (Component* c : std::initializer_list<Component*> { &playBtn, &origBtn, &randBtn, &clearBtn, &patUndoBtn,
                                                             &ratePop, &lenBox, &xBarsPop, &dragSeq, &dragSeqMidi })
@@ -1655,10 +1653,13 @@ void ChopperEditor::showSettings()
     m.addSeparator();
     m.addSectionHeader ("DRAG LOOP");
     m.addItem (50, "Fold delay and room tails into the loop", true, proc.uiFoldTail);
+    m.addSeparator();
+    proc.keyRange.addTo (m, "Pad 1", &lnf);
     m.showMenuAsync (PopupMenu::Options().withTargetComponent (menuBtn).withMinimumWidth (260),
                      [safe = Component::SafePointer<ChopperEditor> (this)] (int r)
     {
         if (safe == nullptr || r <= 0) return;
+        if (const auto t = safe->proc.keyRange.handle (r, "Pad 1"); t.isNotEmpty()) { safe->readout ("KEYBOARD RANGE", t); return; }
         if (r == 50) safe->proc.uiFoldTail = ! safe->proc.uiFoldTail;
         else if (r == 60) { safe->proc.initAll(); safe->selSlice = 0; safe->setGridMode (0); safe->refreshAll(); safe->repaint(); }
         else if (r == 61)
@@ -1817,6 +1818,16 @@ void ChopperEditor::timerCallback()
 {
     const int th = roundToInt (proc.apvts.getRawParameterValue ("theme")->load());
     if (th != themeIdx) applyTheme (th);
+    if (const int kb = proc.keyRange.note(); kb != lastKeyBase)
+    {
+        if (lastKeyBase >= 0) readout ("KEYBOARD RANGE", "PAD 1 ON " + KeyRange::name (kb));
+        lastKeyBase = kb;
+        for (int i = 0; i < patBtns.size(); ++i)
+            patBtns[i]->setTooltip ("Pattern " + patBtns[i]->getButtonText() + " (MIDI note " + KeyRange::name (proc.patFirstNote() + i) + "). Right-click: copy, clear");
+        dragSeqMidi.setTooltip ("Drag the pattern as MIDI: pad 1 on " + KeyRange::name (kb));
+        pads.repaint();
+    }
+    if (proc.keyRange.isLearning()) readout ("KEYBOARD RANGE", "PRESS THE KEY FOR PAD 1");
     if (proc.dataVersion.load() != lastVersion) refreshAll();
     if (boundPad != selectedPad()) bindPadPanel();
 

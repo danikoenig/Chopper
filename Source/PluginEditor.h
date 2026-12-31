@@ -262,6 +262,7 @@ private:
 
     Content content { *this };
     int themeIdx = -1;
+    int lastKeyBase = -1;
 
     MenuButton menuBtn;
     WaveView wave { *this };

@@ -11,10 +11,12 @@
 #include "Sequencer.h"
 #include "LoopInfo.h"
 
+#include "KeyRange.h"
+
 namespace ChopperIds
 {
     constexpr int numPads = 16;
-    constexpr int firstNote = 36;   // C1 (Ableton/Bitwig-Zaehlung) = Pad 1
+    // Pad 1 liegt auf keyRange.note() (Standard C1), alle anderen Noten wandern mit
     inline juce::String ch (int i, const char* what) { return "c" + juce::String (i + 1) + "_" + what; }
 
     struct DelayPreset { const char* name; int time; float fb, tone, ret; bool pp; };
@@ -112,6 +114,7 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
+    KeyRange keyRange;
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -159,8 +162,8 @@ public:
     void setOfflineBpm (double bpm) { forcedBpm.store (bpm); }
 
     // Sequencer. Patterns liegen als atomare Steps, damit Oberflaeche und Audio-Thread sich nie blockieren
-    static constexpr int kickNote = 35;         // B0 spielt die Kick
-    static constexpr int patFirstNote = 52;     // E2..G2 = Pattern A..D
+    int kickNote() const { return 35 + keyRange.shift(); }        // B0 spielt die Kick
+    int patFirstNote() const { return 52 + keyRange.shift(); }    // E2..G2 = Pattern A..D
     cq::Cell getCell (int pat, int pad, int step) const { return cq::Cell::unpack (seqSteps[(size_t) pat][(size_t) (pad * cq::kSteps + step)].load()); }
     void setCell (int pat, int pad, int step, const cq::Cell& c);
     bool isMono() const { return pMono != nullptr && pMono->load() < 0.5f; }
@@ -194,7 +197,7 @@ public:
     std::atomic<int> shownStep { -1 }, shownKick { -1 }, patVersion { 0 }, kickHits { 0 };
 
     // Snapshots (Message-Thread, ausser recall per MIDI-Note)
-    static constexpr int snapFirstNote = 60;    // C3
+    int snapFirstNote() const { return 60 + keyRange.shift(); }   // C3
     using SnapList = std::vector<ChopperSnapshot>;
     std::shared_ptr<const SnapList> getSnapshots() const;
     void reloadSnapshots();
